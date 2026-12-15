@@ -1,2 +1,2 @@
 import type { NextConfig } from "next";
-export default { experimental: { serverActions: { bodySizeLimit: "7mb" } } } satisfies NextConfig;
+export default { serverExternalPackages: ["pdfkit", "exceljs"], experimental: { serverActions: { bodySizeLimit: "7mb" } } } satisfies NextConfig;

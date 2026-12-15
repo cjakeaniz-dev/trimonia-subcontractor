@@ -1,6 +1,6 @@
-# Trimonia
+# Trimonia · CCBM V2
 
-Trimonia tracks construction project budgets, subcontractor allocations, expenses, receipts, and approvals in PHP. Administrators manage access and allocations. Project managers review expenses for their assigned projects. Subcontractors submit expenses and monitor their company's assignments.
+Trimonia manages construction budgets, subcontractor costs, payroll, client receivables, and historical supplier balances in PHP. Administrators manage financial controls and access. Project managers work within their assigned projects. Subcontractors submit expenses and monitor their company’s assignments.
 
 ## Run locally
 
@@ -62,3 +62,11 @@ npm run test:e2e
 The browser suite starts the production build on port 3187 and needs `AUTH_SECRET`, `BOOTSTRAP_ADMIN_EMAIL`, and `BOOTSTRAP_ADMIN_PASSWORD`. Set them in the shell with the database and storage configuration used for that build.
 
 See [project documentation](docs/README.md), [deployment instructions](docs/deployment.md), and [verification evidence](docs/progress.md).
+
+## Financial modules
+
+Use **Payroll** to track worker pay, **Client billing** to manage project contracts and collections, and **Financial summary** for consolidated subcontractor comparisons, drill-down, and PDF Excel, or CSV downloads. Project and assignment detail pages expose authorized ceiling adjustments and history. See [financial workflows and migration notes](docs/financial-revisions.md).
+
+**Project finances** compares billed margins and recorded cash across projects, with PDF, Excel, and CSV downloads. **System settings** controls the warning threshold and manager expense review limit. Notification links resolve through the same permissions as the target records.
+
+See the [V2 scope](docs/scope.md), [workflow rules](docs/business-rules.md), and [release status](docs/progress.md) for operating assumptions and verification.

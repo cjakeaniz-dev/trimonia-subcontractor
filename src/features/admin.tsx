@@ -1,9 +1,9 @@
-import Link from "next/link";
+import { NewRecordLink } from "@/components/record-action";
 import { notFound } from "next/navigation";
 import { EditDialog } from "@/components/edit-dialog";
 import { ActionForm } from "@/components/forms";
 import { DataTable } from "@/components/table";
-import { badge, dateTime, display, Filters, Heading, Input, pageOf, pageSize, Pages, Panel, queryString, Select, text, type Query } from "@/components/view";
+import { FormSection, badge, dateTime, display, Filters, Heading, Input, pageOf, pageSize, Pages, Panel, queryString, Select, text, type Query } from "@/components/view";
 import type { Actor } from "@/lib/access";
 import { db } from "@/lib/db";
 import { id } from "@/lib/rules";
@@ -24,15 +24,17 @@ export async function Users({ actor, query }: { actor: Actor; query: Query }) {
     ]);
     if (!user && selected !== "new") notFound();
     const form = <ActionForm operation="user" id={user?.id} confirm={user ? "Save access changes and sign out this user’s existing sessions?" : undefined}>
-        <div className="fields">
+        <FormSection title="Account details">
           <Input label="Name" name="name" defaultValue={user?.name} required maxLength={180}/>
           <Input label="Email" name="email" type="email" defaultValue={user?.email} required maxLength={254}/>
+          <Input label={user ? "New password (optional)" : "Password"} name="password" type="password" autoComplete="new-password" required={!user} minLength={12} maxLength={72}/>
+        </FormSection>
+        <FormSection title="Access">
           <Select label="Role" name="role" value={user?.role ?? "SUBCONTRACTOR"} options={[
             { value: "ADMIN", label: "Administrator" }, { value: "MANAGER", label: "Project manager" }, { value: "SUBCONTRACTOR", label: "Subcontractor" },
           ]}/>
-          <Input label={user ? "New password (optional)" : "Password"} name="password" type="password" autoComplete="new-password" required={!user} minLength={12} maxLength={72}/>
-        </div>
-        <label><input type="checkbox" name="isActive" defaultChecked={user?.isActive ?? true}/>Active account</label>
+          <label><input type="checkbox" name="isActive" defaultChecked={user?.isActive ?? true}/>Active account</label>
+        </FormSection>
         <div className="fields">
           <fieldset className="grid max-h-72 gap-2 overflow-auto rounded-md border border-[var(--border)] p-3">
             <legend className="font-semibold">Projects for managers</legend>
@@ -46,10 +48,9 @@ export async function Users({ actor, query }: { actor: Actor; query: Query }) {
           </fieldset>
         </div>
       </ActionForm>;
-    if (!user) return <><Heading title="New user"><Link className="button secondary" href="/users">All users</Link></Heading>
-      <Panel>{form}</Panel></>;
     const back = queryString(query, { id: "" });
-    editor = <EditDialog key={user.id} title="Edit user" closeHref={back ? "/users?" + back : "/users"}>{form}</EditDialog>;
+    editor = <EditDialog key={user?.id ?? "new"} creation={!user} title={user ? "Edit user" : "New user"}
+      closeHref={back ? "/users?" + back : "/users"}>{form}</EditDialog>;
   }
   const q = text(query, "q");
   const where = { OR: q ? [{ name: { contains: q, mode: "insensitive" as const } }, { email: { contains: q, mode: "insensitive" as const } }] : undefined };
@@ -57,11 +58,11 @@ export async function Users({ actor, query }: { actor: Actor; query: Query }) {
     db.user.findMany({ where, select: safeSelect, orderBy: [{ name: "asc" }, { id: "asc" }], take: pageSize, skip: (pageOf(query) - 1) * pageSize }),
     db.user.count({ where }),
   ]);
-  return <><Heading title="Users"><Link className="button" href="/users?id=new">New user</Link></Heading>{editor}<Panel>
+  return <><Heading title="Users"><NewRecordLink href="/users?id=new">New user</NewRecordLink></Heading>{editor}<Panel>
     <Filters><Input label="Search" name="q" defaultValue={q} placeholder="Name or email"/></Filters>
     <DataTable columns={["Name", "Email", "Role", "Status", "Actions"]} rows={users.map(row => [
       row.name, row.email, display(row.role), badge(row.isActive ? "ACTIVE" : "INACTIVE"),
-      { text: "Edit " + row.name, href: "/users?" + queryString(query, { id: row.id }), fullNavigation: true },
+      { editAction: true, text: "Edit " + row.name, href: "/users?" + queryString(query, { id: row.id }), fullNavigation: true },
     ])}/>
     <Pages path="/users" query={query} count={count}/>
   </Panel></>;

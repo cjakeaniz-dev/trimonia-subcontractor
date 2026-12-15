@@ -11,6 +11,12 @@ const sections: Record<string, string> = {
   expenses: "Expenses",
   approvals: "Approvals",
   reports: "Reports",
+  payroll: "Payroll",
+  settings: "System settings",
+  notifications: "Notifications",
+  "project-finance": "Project finances",
+  billing: "Client billing",
+  "subcontractor-report": "Financial summary",
   "master-data": "Master data",
   users: "Users",
   "audit-logs": "Audit log",
@@ -31,6 +37,8 @@ export async function workspaceTrail(actor: Actor, [section, id, detail]: string
   }
   if (id === "new") {
     switch (section) {
+      case "payroll": return [{ label: "Payroll", href: "/payroll" }, { label: "New payroll" }];
+      case "billing": return [{ label: "Client billing", href: "/billing" }, { label: "New billing" }];
       case "projects": return [projects, { label: "New project" }];
       case "subcontractors": return [subcontractors, { label: "New subcontractor" }];
       case "expenses": {
@@ -44,6 +52,9 @@ export async function workspaceTrail(actor: Actor, [section, id, detail]: string
     }
   }
   if (uuid.safeParse(id).success) {
+    if (["payroll", "billing"].includes(section)) return [
+      { label: sections[section], href: "/" + section }, { label: "Details" },
+    ];
     switch (section) {
       case "projects": {
         const row = await db.project.findFirst({ where: { AND: [projectScope(actor), { id }] }, select: { name: true } });

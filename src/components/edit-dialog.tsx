@@ -1,14 +1,17 @@
 "use client";
 
 import { createContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { RecordActionIcon } from "./record-action";
 import { Button } from "./button";
 
+export const DialogFooter = createContext<HTMLDivElement | null>(null);
 export const EditDialogClose = createContext<(() => void) | null>(null);
 
-export function EditDialog({ title, children, closeHref, trigger }: {
-  title: string; children: ReactNode; closeHref?: string; trigger?: string;
+export function EditDialog({ title, children, closeHref, trigger, creation = false, newRecord = creation, secondary = !newRecord }: {
+  title: string; children: ReactNode; closeHref?: string; trigger?: string; creation?: boolean; newRecord?: boolean; secondary?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null);
   const titleId = useId();
   const [open, setOpen] = useState(Boolean(closeHref));
 
@@ -22,8 +25,8 @@ export function EditDialog({ title, children, closeHref, trigger }: {
   }
 
   return <>
-    {!closeHref && <Button className="secondary" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-      {trigger ?? title}
+    {!closeHref && <Button className={secondary ? "record-action secondary" : "record-action"} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <RecordActionIcon kind={newRecord ? "new" : "edit"}/>{trigger ?? title}
     </Button>}
     {open && <dialog ref={dialog} aria-labelledby={titleId} className="edit-dialog" onClose={() => {
       setOpen(false);
@@ -31,13 +34,15 @@ export function EditDialog({ title, children, closeHref, trigger }: {
     }}>
       <div className="edit-dialog-header">
         <h2 id={titleId}>{title}</h2>
-        <Button className="secondary" type="button" onClick={close} autoFocus>Close</Button>
       </div>
       <div className="edit-dialog-content">
-        <EditDialogClose.Provider value={() => {
+        <DialogFooter.Provider value={footer}><EditDialogClose.Provider value={creation ? null : () => {
           if (closeHref) window.location.replace(closeHref);
           else window.location.reload();
-        }}>{children}</EditDialogClose.Provider>
+        }}>{children}</EditDialogClose.Provider></DialogFooter.Provider>
+      </div>
+      <div className="edit-dialog-footer" ref={setFooter}>
+        <Button className="secondary edit-dialog-close" type="button" onClick={close}>Close</Button>
       </div>
     </dialog>}
   </>;

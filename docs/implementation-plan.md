@@ -1,21 +1,11 @@
-# Implementation Plan
+# CCBM V2 implementation plan
 
-## Phase 1: Foundation (1 week)
-App scaffold, database, Prisma migrations, authentication, RBAC, shell, CI checks.
+| Phase | Implementation | Acceptance |
+|---|---|---|
+| Baseline | Inspect the working tree and prior financial revision, retain existing records and entry points | Existing roles, project budgets, expense and receipt flows, payroll, collections, and exports pass regression checks |
+| Historical purchasing and contracts | Preserve prior purchasing, stock, milestone and variation data. Preserve historical supplier balances and support contract editing. | Existing supplier payments and commitments reconcile, and contract edits preserve issued billings and audit history. |
+| Analytics | Consolidated costs, commitments, receivables/payables, billed margin and recorded cash movements | Scoped dashboard and dated reports reconcile with source records and export equivalent PDF, Excel and CSV rows |
+| Administration | Approval permissions, notifications and system settings | Every action checks permissions and project scope; users see only their notifications; settings changes are audited |
+| Release | Upgrade a legacy fixture, verify new and regression scenarios, rehearse rollout and rollback | Migration/seed, lint, typecheck, unit, PostgreSQL integration, Chromium and production build pass; staging evidence recorded separately |
 
-## Phase 2: Projects and Subcontractors (1–2 weeks)
-Project CRUD, subcontractor CRUD, project/company membership, assignment and budget allocation.
-
-## Phase 3: Expense Tracking (1–2 weeks)
-Expense forms with multiple items, server-side totals, categories, receipt storage, status transitions.
-
-## Phase 4: Approval and Budget Controls (1–2 weeks)
-Atomic approval/rejection, budget adjustment audit, utilization alerts, dashboard.
-
-## Phase 5: Reports and Administration (1 week)
-Reports, CSV export, user administration, audit log.
-
-## Phase 6: Verification and Deployment Readiness (1–2 weeks)
-Unit/integration/e2e tests, concurrency and authorization checks, production build, deployment guide.
-
-Overall estimate: ~6–10 weeks for one experienced full-stack developer, subject to requirements and external dependencies. Agent runtime and completion are not guaranteed.
+Each phase includes database integrity, transactional validation, persisted workspace views, and regression tests.

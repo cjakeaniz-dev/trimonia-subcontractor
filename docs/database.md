@@ -22,3 +22,23 @@ Recommended indexes: expenses(assignmentId,status,transactionDate), project assi
 Totals are recomputed/validated server-side from expense items, not accepted from client. Explicitly define allowed statuses and transitions in schema/service layer.
 
 `MasterData` stores admin-managed units, shared supplier suggestions, and project location suggestions. Names are unique within a kind using a normalized key. The migration installs common units, imports prior project locations, and records other historical units as inactive. The existing `ExpenseCategory` table remains the category lookup.
+
+## Client financial revisions
+
+The additive financial migration introduces Payroll, Client, Billing, Collection, and ProjectBudgetAdjustment. Projects retain an original ceiling and carry optional client and contract fields. Assignment adjustments record previous and revised balances. Expense categories carry a stable material classification. See [schema changes and migration behavior](financial-revisions.md#migration-and-deployment).
+
+## Historical cash advance data
+
+Migration `20261205000000_cash_advances` creates `CashAdvance` and `AdvanceSettlement`. A settlement with an expense ID records liquidation, while a settlement with no expense ID records a return. The unique expense link prevents repeat liquidation and restrictive foreign keys preserve history. PostgreSQL checks require positive amounts and triggers reject updates and deletes. The application reads existing rows for historical cash-flow reports and blocks direct payments of already liquidated expenses.
+
+## Purchasing and project controls
+
+Migration `20261205010000_procurement` adds `Supplier`, `StockItem`, `PurchaseOrder`, `PurchaseLine`, `PurchaseReceipt`, `VendorPayment`, and `StockIssue`. Each receipt references one unique approved expense and stores its due date. Received quantities and payments remain after cancellation of the unreceived balance.
+
+Migration `20261205020000_project_controls` adds `Milestone`, immutable dated `ProgressEntry`, and `VariationOrder`. A decided variation stores the decision and the previous and revised contract values when approved. Existing contract values and billing records are preserved.
+
+## Disbursements and workflow settings
+
+Migration `20261205030000_expense_disbursements` adds an immutable `ExpenseDisbursement` ledger for dated direct payments against eligible approved expenses. A direct payment has a unique reference within its expense.
+
+Migration `20261205040000_workflow_settings` adds `SystemSettings` and per-user `Notification` records. The settings singleton defaults to an 80% warning threshold and no amount-based manager review limit. Migration `20261205050000_supplier_status` adds a default-active flag to suppliers and preserves existing supplier records.

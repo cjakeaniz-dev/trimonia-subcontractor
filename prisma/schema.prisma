@@ -26,38 +26,48 @@ enum ExpenseStatus {
 }
 
 model User {
-  id             String                        @id @default(uuid()) @db.Uuid
-  createdAt      DateTime                      @default(now())
-  updatedAt      DateTime                      @updatedAt
-  name           String
-  email          String                        @unique
-  passwordHash   String
-  role           Role
-  isActive       Boolean                       @default(true)
-  sessionVersion Int                           @default(0)
-  projects       ProjectManagerMembership[]
-  companies      SubcontractorUserMembership[]
-  submitted      Expense[]                     @relation("Submitter")
-  reviewed       Expense[]                     @relation("Reviewer")
-  adjustments    BudgetAdjustment[]
-  attachments    ExpenseAttachment[]
-  audit          AuditLog[]
+  notifications Notification[]
+  id                 String                        @id @default(uuid()) @db.Uuid
+  createdAt          DateTime                      @default(now())
+  updatedAt          DateTime                      @updatedAt
+  name               String
+  email              String                        @unique
+  passwordHash       String
+  role               Role
+  isActive           Boolean                       @default(true)
+  sessionVersion     Int                           @default(0)
+  projects           ProjectManagerMembership[]
+  companies          SubcontractorUserMembership[]
+  submitted          Expense[]                     @relation("Submitter")
+  reviewed           Expense[]                     @relation("Reviewer")
+  adjustments        BudgetAdjustment[]
+  attachments        ExpenseAttachment[]
+  audit              AuditLog[]
+  projectAdjustments ProjectBudgetAdjustment[]
 }
 
 model Project {
-  id          String                     @id @default(uuid()) @db.Uuid
-  createdAt   DateTime                   @default(now())
-  updatedAt   DateTime                   @updatedAt
-  code        String                     @unique
-  name        String
-  description String
-  location    String
-  startDate   DateTime                   @db.Date
-  targetDate  DateTime                   @db.Date
-  budget      Decimal                    @db.Decimal(18, 2)
-  status      RecordStatus               @default(ACTIVE)
-  managers    ProjectManagerMembership[]
-  assignments ProjectSubcontractor[]
+  id              String                     @id @default(uuid()) @db.Uuid
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  code            String                     @unique
+  name            String
+  description     String
+  location        String
+  startDate       DateTime                   @db.Date
+  targetDate      DateTime                   @db.Date
+  originalBudget  Decimal                    @db.Decimal(18, 2)
+  contractAmount  Decimal                    @default(0) @db.Decimal(18, 2)
+  clientId        String?                    @db.Uuid
+  client          Client?                    @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  billings        Billing[]
+  milestones      Milestone[]
+  variations      VariationOrder[]
+  budgetRevisions ProjectBudgetAdjustment[]
+  budget          Decimal                    @db.Decimal(18, 2)
+  status          RecordStatus               @default(ACTIVE)
+  managers        ProjectManagerMembership[]
+  assignments     ProjectSubcontractor[]
 }
 
 model ProjectManagerMembership {
@@ -112,32 +122,39 @@ model ProjectSubcontractor {
   subcontractor   Subcontractor      @relation(fields: [subcontractorId], references: [id], onDelete: Restrict)
   adjustments     BudgetAdjustment[]
   expenses        Expense[]
+  cashAdvances    CashAdvance[]
+  purchaseOrders  PurchaseOrder[]
+  stockIssues     StockIssue[]
+  payroll         Payroll[]
 
   @@index([projectId, subcontractorId])
   @@index([subcontractorId])
 }
 
 model BudgetAdjustment {
-  id           String               @id @default(uuid()) @db.Uuid
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
-  assignmentId String               @db.Uuid
-  delta        Decimal              @db.Decimal(18, 2)
-  reason       String
-  createdById  String               @db.Uuid
-  assignment   ProjectSubcontractor @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
-  createdBy    User                 @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  id             String               @id @default(uuid()) @db.Uuid
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  assignmentId   String               @db.Uuid
+  previousBudget Decimal              @db.Decimal(18, 2)
+  newBudget      Decimal              @db.Decimal(18, 2)
+  delta          Decimal              @db.Decimal(18, 2)
+  reason         String
+  createdById    String               @db.Uuid
+  assignment     ProjectSubcontractor @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  createdBy      User                 @relation(fields: [createdById], references: [id], onDelete: Restrict)
 
   @@index([assignmentId])
 }
 
 model ExpenseCategory {
-  id        String    @id @default(uuid()) @db.Uuid
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  name      String    @unique
-  isActive  Boolean   @default(true)
-  expenses  Expense[]
+  id         String    @id @default(uuid()) @db.Uuid
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  name       String    @unique
+  isActive   Boolean   @default(true)
+  isMaterial Boolean   @default(false)
+  expenses   Expense[]
 }
 
 model Expense {
@@ -162,6 +179,9 @@ model Expense {
   reviewedBy      User?                @relation("Reviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
   items           ExpenseItem[]
   attachments     ExpenseAttachment[]
+  advanceSettlement AdvanceSettlement?
+  purchaseReceipt PurchaseReceipt?
+  disbursements   ExpenseDisbursement[]
 
   @@index([assignmentId, status, transactionDate])
   @@index([categoryId, transactionDate])
@@ -237,4 +257,304 @@ model MasterData {
   isActive Boolean        @default(true)
 
   @@unique([kind, nameKey])
+}
+
+enum PayrollStatus {
+  PENDING
+  PAID
+  CANCELLED
+}
+
+enum PayBasis {
+  DAILY
+  FIXED
+}
+
+model Payroll {
+  id           String               @id @default(uuid()) @db.Uuid
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  assignmentId String               @db.Uuid
+  assignment   ProjectSubcontractor @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  worker       String
+  workerKey    String
+  designation  String
+  periodStart  DateTime             @db.Date
+  periodEnd    DateTime             @db.Date
+  basis        PayBasis
+  rate         Decimal              @db.Decimal(18, 2)
+  days         Decimal              @db.Decimal(6, 2)
+  overtime     Decimal              @db.Decimal(18, 2)
+  allowances   Decimal              @db.Decimal(18, 2)
+  deductions   Decimal              @db.Decimal(18, 2)
+  gross        Decimal              @db.Decimal(18, 2)
+  net          Decimal              @db.Decimal(18, 2)
+  paidOn       DateTime?            @db.Date
+  reference    String?
+  status       PayrollStatus        @default(PENDING)
+
+  @@unique([assignmentId, workerKey, periodStart, periodEnd])
+  @@index([assignmentId, status, paidOn])
+}
+
+model Client {
+  id       String    @id @default(uuid()) @db.Uuid
+  name     String    @unique
+  projects Project[]
+  billings Billing[]
+}
+
+model Billing {
+  id          String       @id @default(uuid()) @db.Uuid
+  reference   String       @unique
+  requestId   String       @unique @db.Uuid
+  projectId   String       @db.Uuid
+  clientId    String       @db.Uuid
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  client      Client       @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  description String
+  billedOn    DateTime     @db.Date
+  dueOn       DateTime     @db.Date
+  amount      Decimal      @db.Decimal(18, 2)
+  payments    Collection[]
+
+  @@index([projectId, billedOn])
+}
+
+model Collection {
+  id           String   @id @default(uuid()) @db.Uuid
+  requestId    String   @unique @db.Uuid
+  billingId    String   @db.Uuid
+  billing      Billing  @relation(fields: [billingId], references: [id], onDelete: Restrict)
+  paidOn       DateTime @db.Date
+  amount       Decimal  @db.Decimal(18, 2)
+  method       String
+  reference    String
+  referenceKey String
+  remarks      String
+
+  @@unique([billingId, referenceKey])
+}
+
+model ProjectBudgetAdjustment {
+  id             String   @id @default(uuid()) @db.Uuid
+  projectId      String   @db.Uuid
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  previousBudget Decimal  @db.Decimal(18, 2)
+  delta          Decimal  @db.Decimal(18, 2)
+  newBudget      Decimal  @db.Decimal(18, 2)
+  reason         String
+  createdAt      DateTime @default(now())
+  createdById    String   @db.Uuid
+  createdBy      User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([projectId, createdAt])
+}
+
+model CashAdvance {
+  id           String               @id @default(uuid()) @db.Uuid
+  createdAt    DateTime             @default(now())
+  assignmentId String               @db.Uuid
+  reference    String
+  amount       Decimal              @db.Decimal(18, 2)
+  releasedOn   DateTime             @db.Date
+  purpose      String
+  assignment   ProjectSubcontractor @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  settlements  AdvanceSettlement[]
+
+  @@unique([assignmentId, reference])
+  @@index([releasedOn])
+}
+
+model AdvanceSettlement {
+  id          String      @id @default(uuid()) @db.Uuid
+  createdAt   DateTime    @default(now())
+  advanceId   String      @db.Uuid
+  expenseId   String?     @unique @db.Uuid
+  reference   String
+  amount      Decimal     @db.Decimal(18, 2)
+  settledOn   DateTime    @db.Date
+  advance     CashAdvance @relation(fields: [advanceId], references: [id], onDelete: Restrict)
+  expense     Expense?    @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+
+  @@unique([advanceId, reference])
+  @@index([settledOn])
+}
+
+enum PurchaseStatus {
+  DRAFT
+  APPROVED
+  CANCELLED
+}
+
+model Supplier {
+  id       String          @id @default(uuid()) @db.Uuid
+  name     String
+  nameKey  String          @unique
+  contact  String
+  isActive Boolean         @default(true)
+  orders   PurchaseOrder[]
+}
+
+model StockItem {
+  id       String         @id @default(uuid()) @db.Uuid
+  sku      String         @unique
+  name     String
+  unit     String
+  lines    PurchaseLine[]
+  issues   StockIssue[]
+}
+
+model PurchaseOrder {
+  id           String               @id @default(uuid()) @db.Uuid
+  createdAt    DateTime             @default(now())
+  orderedOn    DateTime             @db.Date
+  reference    String
+  status       PurchaseStatus       @default(DRAFT)
+  assignmentId String               @db.Uuid
+  supplierId   String               @db.Uuid
+  assignment   ProjectSubcontractor @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  supplier     Supplier             @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  lines        PurchaseLine[]
+
+  @@unique([assignmentId, reference])
+  @@index([assignmentId, status])
+}
+
+model PurchaseLine {
+  id          String            @id @default(uuid()) @db.Uuid
+  orderId     String            @db.Uuid
+  stockItemId String            @db.Uuid
+  quantity    Decimal           @db.Decimal(18, 3)
+  unitPrice   Decimal           @db.Decimal(18, 2)
+  order       PurchaseOrder     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  stockItem   StockItem         @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  receipts    PurchaseReceipt[]
+
+  @@unique([orderId, stockItemId])
+  @@index([stockItemId])
+}
+
+model PurchaseReceipt {
+  id         String          @id @default(uuid()) @db.Uuid
+  lineId     String          @db.Uuid
+  expenseId  String          @unique @db.Uuid
+  reference  String
+  quantity   Decimal         @db.Decimal(18, 3)
+  receivedOn DateTime        @db.Date
+  dueOn      DateTime        @db.Date
+  line       PurchaseLine    @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  expense    Expense         @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  payments   VendorPayment[]
+
+  @@unique([lineId, reference])
+  @@index([receivedOn])
+}
+
+model VendorPayment {
+  id        String          @id @default(uuid()) @db.Uuid
+  receiptId String          @db.Uuid
+  paidOn    DateTime        @db.Date
+  reference String
+  amount    Decimal         @db.Decimal(18, 2)
+  receipt   PurchaseReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+
+  @@unique([receiptId, reference])
+  @@index([paidOn])
+}
+
+model StockIssue {
+  id           String               @id @default(uuid()) @db.Uuid
+  assignmentId String               @db.Uuid
+  stockItemId  String               @db.Uuid
+  quantity     Decimal              @db.Decimal(18, 3)
+  issuedOn     DateTime             @db.Date
+  reference    String
+  purpose      String
+  assignment   ProjectSubcontractor @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  stockItem    StockItem            @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+
+  @@unique([assignmentId, reference])
+  @@index([assignmentId, stockItemId, issuedOn])
+}
+
+enum VariationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Milestone {
+  id        String          @id @default(uuid()) @db.Uuid
+  projectId String          @db.Uuid
+  title     String
+  dueOn     DateTime        @db.Date
+  createdAt DateTime        @default(now())
+  project   Project         @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  updates   ProgressEntry[]
+
+  @@unique([projectId, title])
+  @@index([projectId, dueOn])
+}
+
+model ProgressEntry {
+  id          String     @id @default(uuid()) @db.Uuid
+  milestoneId String     @db.Uuid
+  recordedOn  DateTime   @db.Date
+  createdAt   DateTime   @default(now())
+  percent     Int
+  remarks     String
+  milestone   Milestone  @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
+
+  @@index([milestoneId, recordedOn, createdAt])
+}
+
+model VariationOrder {
+  id               String          @id @default(uuid()) @db.Uuid
+  projectId        String          @db.Uuid
+  createdAt        DateTime        @default(now())
+  reference        String
+  description      String
+  delta            Decimal         @db.Decimal(18, 2)
+  status           VariationStatus @default(PENDING)
+  reviewedAt       DateTime?
+  reviewRemarks    String?
+  previousContract Decimal?        @db.Decimal(18, 2)
+  revisedContract  Decimal?        @db.Decimal(18, 2)
+  project          Project         @relation(fields: [projectId], references: [id], onDelete: Restrict)
+
+  @@unique([projectId, reference])
+  @@index([projectId, status])
+}
+
+model ExpenseDisbursement {
+  id        String   @id @default(uuid()) @db.Uuid
+  expenseId String   @db.Uuid
+  amount    Decimal  @db.Decimal(18, 2)
+  reference String
+  paidOn    DateTime @db.Date
+  expense   Expense  @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+
+  @@unique([expenseId, reference])
+  @@index([paidOn])
+}
+
+model SystemSettings {
+  id                    Int      @id @default(1)
+  budgetWarningPercent  Int      @default(80)
+  managerApprovalLimit  Decimal? @db.Decimal(18, 2)
+  updatedAt             DateTime @updatedAt
+}
+
+model Notification {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  createdAt  DateTime  @default(now())
+  readAt     DateTime?
+  title      String
+  href       String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, readAt, createdAt])
+  @@index([userId, createdAt])
 }

@@ -25,21 +25,23 @@ export async function MasterData({ actor, query }: { actor: Actor; query: Query 
   const edit = text(query, "edit");
   const selected = id.safeParse(edit).success ? rows.find(row => row.id === edit) : undefined;
   return <>
-    <Heading title="Master data" subtitle="Manage the options used in project and expense forms."/>
+    <Heading title="Master data" subtitle="Manage the options used in project and expense forms.">
+    <EditDialog newRecord title={"Add " + group.name.toLowerCase()}>
+      <MasterDataForm key={group.key} kind={group.key} name={group.name}/>
+    </EditDialog>
+    </Heading>
     <nav aria-label="Master data groups" className="flex flex-wrap gap-2">
       {groups.map(item => <Link key={item.key} href={"/master-data?kind=" + item.key}
         aria-current={item.key === group.key ? "page" : undefined}
         className={item.key === group.key ? "button" : "button secondary"}>{item.label}</Link>)}
     </nav>
-    <Panel title={"Add " + group.name.toLowerCase()}>
-      <MasterDataForm key={group.key} kind={group.key} name={group.name}/>
-    </Panel>
+
     {selected && <EditDialog key={selected.id} title={"Edit " + group.name.toLowerCase()} closeHref={path}>
       <MasterDataForm kind={group.key} name={group.name} record={selected}/>
     </EditDialog>}
     <Panel title={group.label}>
       <DataTable columns={[group.name, "Status", "Actions"]} rows={rows.map(row => [
-        row.name, badge(row.isActive ? "ACTIVE" : "INACTIVE"), { text: "Edit " + row.name, href: path + "&edit=" + row.id, fullNavigation: true },
+        row.name, badge(row.isActive ? "ACTIVE" : "INACTIVE"), { editAction: true, text: "Edit " + row.name, href: path + "&edit=" + row.id, fullNavigation: true },
       ])}/>
     </Panel>
   </>;

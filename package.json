@@ -1,7 +1,10 @@
 {
   "name": "ccbm",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
+  "prisma": {
+    "seed": "npm run db:seed"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -24,8 +27,10 @@
     "@tanstack/react-table": "^8",
     "bcryptjs": "^3",
     "clsx": "^2",
+    "exceljs": "^4.4.0",
     "next": "15.5.18",
     "next-auth": "5.0.0-beta.30",
+    "pdfkit": "^0.21.0",
     "react": "^19",
     "react-dom": "^19",
     "react-hook-form": "^7",
@@ -37,6 +42,7 @@
     "@eslint/eslintrc": "^3",
     "@playwright/test": "^1.65.1",
     "@types/node": "^20",
+    "@types/pdfkit": "^0.17.7",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "autoprefixer": "^10",

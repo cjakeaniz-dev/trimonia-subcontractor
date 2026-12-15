@@ -1,17 +1,15 @@
-# Construction Subcontractor Budget Monitoring — MVP Documentation
+# CCBM V2 documentation
 
-Read in order:
-1. `scope.md` — MVP objectives, inclusions, exclusions
-2. `requirements.md` — personas and functional requirements
-3. `business-rules.md` — financial semantics and invariants
-4. `architecture.md` — stack and security
-5. `database.md` — data model
-6. `ui-pages.md` — pages and UX
-7. `implementation-plan.md` — development phases
-8. `tasks.md` — actionable checklist
-9. `testing.md` — test plan
-10. `deployment.md` — operational deployment requirements
-11. `decisions.md` — decisions and assumptions
-12. `progress.md` — agent handoff checkpoints
-
-Default MVP financial model: **expense budget tracking**, NOT cash advances or liquidation. Confirm with client before changing scope. Currency PHP; use precise decimal arithmetic.
+1. [Scope](scope.md)
+2. [Requirements and acceptance criteria](requirements.md)
+3. [Financial business rules](business-rules.md)
+4. [Architecture and security](architecture.md)
+5. [Database design and migration history](database.md)
+6. [Workspace pages](ui-pages.md)
+7. [Implementation plan](implementation-plan.md)
+8. [Task tracker](tasks.md)
+9. [Test plan](testing.md)
+10. [Deployment guide](deployment.md)
+11. [Decisions and assumptions](decisions.md)
+12. [Progress and verification evidence](progress.md)
+13. [Payroll, billing, revised ceilings and consolidated reports](financial-revisions.md)

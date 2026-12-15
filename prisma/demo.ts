@@ -116,6 +116,7 @@ async function seedDemo() {
         startDate: new Date("2026-11-01"),
         targetDate: new Date("2027-02-28"),
         budget: "1000000",
+        originalBudget: "1000000",
         managers: {
           create: {
             userId: manager.id,

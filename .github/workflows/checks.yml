@@ -1,4 +1,4 @@
-name: MVP checks
+name: CCBM checks
 on: [push, pull_request]
 
 jobs:
@@ -58,7 +58,7 @@ jobs:
           main().catch(error => { console.error(error); process.exitCode = 1; });
           JS
       - run: npx prisma migrate deploy
-      - run: npm run db:seed
+      - run: npx prisma db seed
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
