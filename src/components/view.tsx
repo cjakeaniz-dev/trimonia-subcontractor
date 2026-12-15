@@ -1,3 +1,4 @@
+import { NumericInput } from "./numeric-input";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -22,15 +23,24 @@ export const badge = (value: string) => ({ text: display(value), badge: true, st
 export function Heading({ title, subtitle, children, featured }: { title: string; subtitle?: string; children?: ReactNode; featured?: boolean }) {
   return <div className={featured ? "page-heading featured-heading" : "page-heading"}><div>
     <h1>{title}</h1>{subtitle && <p className="muted mt-2">{subtitle}</p>}
-  </div>{children}</div>;
+  </div>{children && <div className="page-actions">{children}</div>}</div>;
 }
 export function Panel({ title, children }: { title?: string; children: ReactNode }) {
   return <section className="panel grid content-start gap-4">{title && <h2>{title}</h2>}{children}</section>;
+}
+export function FormSection({ title, children }: { title: string; children: ReactNode }) {
+  return <fieldset className="form-section">
+    <legend>{title}</legend>
+    <div className="fields">{children}</div>
+  </fieldset>;
 }
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="field">{label}{children}</label>;
 }
 export function Input({ label, name, ...props }: React.ComponentProps<"input"> & { label: string; name: string }) {
+  if (props.inputMode === "decimal" || props.type === "number") {
+    return <Field label={label}><NumericInput {...props} name={name} signed={name === "delta"} scale={props.type === "number" ? 0 : 2}/></Field>;
+  }
   return <Field label={label}><input {...props} name={name}/></Field>;
 }
 export function SuggestedInput({ label, name, values, defaultValue }: {
@@ -53,7 +63,7 @@ export function Select({ label, name, options, value = "", placeholder, required
 export const statuses = ["ACTIVE", "ARCHIVED"].map(value => ({ value, label: display(value) }));
 export const expenseStatuses = ["DRAFT", "PENDING", "APPROVED", "REJECTED"].map(value => ({ value, label: display(value) }));
 export function Filters({ children, action }: { children: ReactNode; action?: string }) {
-  return <form method="get" action={action} className="flex flex-wrap items-end gap-3">
+  return <form method="get" action={action} className="filter-grid">
     {children}<button className="button secondary">Apply filters</button>
   </form>;
 }

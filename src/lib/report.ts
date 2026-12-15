@@ -39,9 +39,10 @@ export function reportFilters(read: (key: string) => string) {
   return Object.fromEntries(filterKeys.map(key => [key, read(key).slice(0, 180)]));
 }
 
-export function csvRow(values: string[]) {
-  return values.map(value => {
-    const safe = /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(value) ? "'" + value : value;
+export function csvRow(values: string[], numeric?: (index: number) => boolean) {
+  return values.map((value, index) => {
+    const isNumber = numeric?.(index) && /^-?\d+(?:\.\d+)?$/.test(value);
+    const safe = !isNumber && /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(value) ? "'" + value : value;
     return '"' + safe.replaceAll('"', '""') + '"';
   }).join(",") + "\r\n";
 }

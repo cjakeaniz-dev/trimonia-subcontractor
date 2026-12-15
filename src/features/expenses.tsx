@@ -1,10 +1,12 @@
+import { NewRecordLink } from "@/components/record-action";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EditDialog } from "@/components/edit-dialog";
 import { ActionForm, ExpenseForm } from "@/components/forms";
 import { DataTable } from "@/components/table";
-import { badge, Cards, dateOnly, dateTime, expenseStatuses, Field, Filters, Heading, Input, link, pageOf, pageSize, Pages, Panel, queryString, Select, SuggestedInput, text, type Query } from "@/components/view";
+import { FormSection, badge, Cards, dateOnly, dateTime, expenseStatuses, Field, Filters, Heading, Input, link, pageOf, pageSize, Pages, Panel, queryString, Select, SuggestedInput, text, type Query } from "@/components/view";
 import { assignmentScope, companyScope, expenseScope, projectScope, type Actor } from "@/lib/access";
+import { canReviewExpense, workflowSettings } from "@/lib/workflow-settings";
 import { db } from "@/lib/db";
 import { expenseDisplay, reportFilters, reportWhere } from "@/lib/report";
 import { php, zero } from "@/lib/rules";
@@ -27,20 +29,27 @@ export async function ExpenseList({ actor, query, kind }: { actor: Actor; query:
   const title = kind === "approvals" ? "Approvals" : kind === "reports" ? "Reports" : "Expenses";
   const subtotal = (status: string) => php(totals.find(row => row.status === status)?._sum.total ?? zero);
   return <><Heading title={title} subtitle={kind === "approvals" ? "Review pending expenses for your projects." : undefined}>
-    {kind === "expenses" && <Link className="button" href="/expenses/new">New expense</Link>}
+    {kind === "expenses" && <NewRecordLink href="/expenses/new">New expense</NewRecordLink>}
     {kind === "reports" && <a className="button" href={"/api/reports?" + queryString(filters)}>Export CSV</a>}
   </Heading>
     {kind === "reports" && <Cards values={expenseStatuses.map(status => ({ label: status.label, value: subtotal(status.value) }))}/>}
     <Panel><Filters>
-      <Input label="Search" name="q" defaultValue={filters.q} placeholder="Supplier or item"/>
-      <Select label="Project" name="project" options={projects.map(row => ({ value: row.id, label: row.name }))} value={filters.project} placeholder="All projects"/>
-      <Select label="Subcontractor" name="company" options={companies.map(row => ({ value: row.id, label: row.companyName }))} value={filters.company} placeholder="All subcontractors"/>
-      <Select label="Assignment" name="assignment" options={assignments.map(row => ({ value: row.id, label: row.project.name + " · " + row.scopeOfWork }))} value={filters.assignment} placeholder="All assignments"/>
-      <Select label="Category" name="category" options={categories.map(row => ({ value: row.id, label: row.name }))} value={filters.category} placeholder="All categories"/>
-      {kind !== "approvals" && <Select label="Status" name="status" options={expenseStatuses} value={filters.status} placeholder="All statuses"/>}
-      <Input label="From" name="from" type="date" defaultValue={filters.from}/><Input label="To" name="to" type="date" defaultValue={filters.to}/>
+      <FormSection title="Project scope">
+        <Select label="Project" name="project" options={projects.map(row => ({ value: row.id, label: row.name }))} value={filters.project} placeholder="All projects"/>
+        <Select label="Subcontractor" name="company" options={companies.map(row => ({ value: row.id, label: row.companyName }))} value={filters.company} placeholder="All subcontractors"/>
+        <Select label="Assignment" name="assignment" options={assignments.map(row => ({ value: row.id, label: row.project.name + " · " + row.scopeOfWork }))} value={filters.assignment} placeholder="All assignments"/>
+      </FormSection>
+      <FormSection title="Expense filters">
+        <Input label="Search" name="q" defaultValue={filters.q} placeholder="Supplier or item"/>
+        <Select label="Category" name="category" options={categories.map(row => ({ value: row.id, label: row.name }))} value={filters.category} placeholder="All categories"/>
+        {kind !== "approvals" && <Select label="Status" name="status" options={expenseStatuses} value={filters.status} placeholder="All statuses"/>}
+      </FormSection>
+      <FormSection title="Date range">
+        <Input label="From" name="from" type="date" defaultValue={filters.from}/>
+        <Input label="To" name="to" type="date" defaultValue={filters.to}/>
+      </FormSection>
     </Filters>
-    <DataTable columns={["Supplier", "Project", "Subcontractor", "Category", "Date", "Status", "Total"]} rows={rows.map(row => [
+    <DataTable report={kind === "reports"} caption={kind === "reports" ? "Expense register" : undefined} numericColumns={["Total"]} columns={["Supplier", "Project", "Subcontractor", "Category", "Date", "Status", "Total"]} rows={rows.map(row => [
       link(row.supplier, "/expenses/" + row.id + (kind === "expenses" ? "" : "?from=" + kind)), row.assignment.project.name, row.assignment.subcontractor.companyName,
       row.category.name, dateOnly(row.transactionDate), badge(row.status), php(row.total),
     ])}/>
@@ -74,19 +83,17 @@ export async function ExpenseEditor({ actor, id, query }: { actor: Actor; id?: s
   const form = assignments.length && categories.length && unitOptions.length ? <ExpenseForm id={id} units={unitOptions} items={expense?.items.map(row => ({
       materialName: row.materialName, unit: row.unit, quantity: row.quantity.toString(), unitPrice: row.unitPrice.toFixed(2),
     }))}>
-      <div className="fields">
+      <FormSection title="Expense details">
         <Select label="Assignment" name="assignmentId" options={assignments.map(row => ({
           value: row.id, label: row.project.name + " · " + row.subcontractor.companyName + " · " + row.scopeOfWork,
         }))} value={assignments.some(row => row.id === selected) ? selected : ""} placeholder="Select assignment" required/>
         <Select label="Category" name="categoryId" options={categories.map(row => ({ value: row.id, label: row.isActive ? row.name : row.name + " (saved)" }))} value={expense?.categoryId} placeholder="Select category" required/>
-        <SuggestedInput label="Supplier" name="supplier" defaultValue={expense?.supplier} values={suppliers.map(row => row.name)}/>
         <Input label="Transaction date" name="transactionDate" type="date" defaultValue={expense ? dateOnly(expense.transactionDate) : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date())} required/>
-      </div>
-      <Field label="Description"><textarea name="description" defaultValue={expense?.description} maxLength={3000}/></Field>
+        <SuggestedInput label="Supplier" name="supplier" defaultValue={expense?.supplier} values={suppliers.map(row => row.name)}/>
+        <Field label="Description"><textarea name="description" defaultValue={expense?.description} maxLength={3000}/></Field>
+      </FormSection>
     </ExpenseForm> : <p className="muted">An active assignment, expense category, and unit are required.</p>;
-  if (id) return form;
-  return <><Heading title="New expense" subtitle="Save a draft to attach receipts and submit it for review."/>
-    <Panel>{form}</Panel></>;
+  return id ? form : <div className="grid gap-4"><p className="muted">Save a draft to attach receipts and submit it for review.</p>{form}</div>;
 }
 
 export async function ExpenseDetail({ actor, id, editing = false }: { actor: Actor; id: string; editing?: boolean }) {
@@ -95,6 +102,8 @@ export async function ExpenseDetail({ actor, id, editing = false }: { actor: Act
     include: {
       ...expenseDisplay, items: { orderBy: { position: "asc" } },
       attachments: { select: { id: true, originalFilename: true, mimeType: true } },
+      disbursements: { orderBy: [{ paidOn: "desc" }, { id: "desc" }] },
+      purchaseReceipt: { select: { id: true } }, advanceSettlement: { select: { id: true } },
       submittedBy: { select: { name: true } }, reviewedBy: { select: { name: true } },
     },
   });
@@ -102,7 +111,10 @@ export async function ExpenseDetail({ actor, id, editing = false }: { actor: Act
   const draft = expense.status === "DRAFT" && expense.submittedById === actor.id;
   const active = expense.assignment.status === "ACTIVE" && expense.assignment.project.status === "ACTIVE" && expense.assignment.subcontractor.isActive;
   if (editing && (!draft || !active)) notFound();
-  const review = expense.status === "PENDING" && actor.role !== "SUBCONTRACTOR";
+  const direct = expense.status === "APPROVED" && !expense.purchaseReceipt && !expense.advanceSettlement && actor.role !== "SUBCONTRACTOR";
+  const outstanding = expense.disbursements.reduce((remaining, row) => remaining.sub(row.amount), expense.total);
+  const pendingReview = expense.status === "PENDING" && actor.role !== "SUBCONTRACTOR";
+  const review = pendingReview && canReviewExpense(actor, expense.total, await workflowSettings(db));
   return <><Heading title={expense.supplier} subtitle={expense.assignment.project.name + " · " + expense.assignment.subcontractor.companyName}>
     {draft && active && <EditDialog title="Edit expense draft" trigger="Edit draft" closeHref={editing ? "/expenses/" + id : undefined}>
       <ExpenseEditor actor={actor} id={id} query={{}}/>
@@ -135,6 +147,18 @@ export async function ExpenseDetail({ actor, id, editing = false }: { actor: Act
       <input type="hidden" name="status" value="PENDING"/>
     </ActionForm>}
   </Panel>
+  {direct && <Panel title="Direct payments">
+    <DataTable columns={["Reference", "Payment date", "Amount"]} rows={expense.disbursements.map(row => [
+      row.reference, dateOnly(row.paidOn), php(row.amount),
+    ])}/>
+    <p>{php(outstanding)} available to record against this expense.</p>
+    {outstanding.gt(0) && <ActionForm operation="expense-payment" id={id} label="Record payment" confirm="Record this direct expense payment?">
+      <Input name="paidOn" label="Payment date" type="date" min={dateOnly(expense.transactionDate)} required/>
+      <Input name="reference" label="Payment reference" maxLength={180} required/>
+      <Input name="amount" label="Amount (PHP)" inputMode="decimal" required/>
+    </ActionForm>}
+  </Panel>}
+  {pendingReview && !review && <Panel><p className="muted">This expense requires administrator review.</p></Panel>}
   {review && <div className="grid gap-4 lg:grid-cols-2">
     {active && <Panel title="Approve expense"><ActionForm operation="transition" id={id} label="Approve expense" confirm={`Approve ${php(expense.total)} against this assignment?`}>
       <input type="hidden" name="status" value="APPROVED"/>

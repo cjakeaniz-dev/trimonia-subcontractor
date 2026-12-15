@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { utilizationFor } from "./financial-rules";
 import { zero } from "./rules";
 
 export const assignmentFinance = {
@@ -12,21 +13,21 @@ export function budgetFor(assignment: Allocation) {
 }
 
 export async function balances(tx: Prisma.TransactionClient, assignment: Allocation & { id: string }) {
-  const totals = await tx.expense.groupBy({
+  const [totals, payroll] = await Promise.all([tx.expense.groupBy({
     by: ["status"],
     where: { assignmentId: assignment.id, status: { in: ["PENDING", "APPROVED"] } },
     _sum: { total: true },
-  });
-  return summarize(assignment, totals);
+  }), tx.payroll.aggregate({ where: { assignmentId: assignment.id, status: "PAID" }, _sum: { net: true } })]);
+  return summarize(assignment, totals, payroll._sum.net ?? zero);
 }
 
 type StatusTotal = { status: string; _sum: { total: Prisma.Decimal | null } };
-export function summarize(assignment: Allocation, totals: StatusTotal[]) {
+export function summarize(assignment: Allocation, totals: StatusTotal[], payroll = zero) {
   const budget = budgetFor(assignment);
-  const approved = totals.find(row => row.status === "APPROVED")?._sum.total ?? zero;
+  const approved = (totals.find(row => row.status === "APPROVED")?._sum.total ?? zero).add(payroll);
   const pending = totals.find(row => row.status === "PENDING")?._sum.total ?? zero;
-  const utilization = budget.isZero() ? null : approved.div(budget).mul(100);
-  return { budget, approved, pending, remaining: budget.sub(approved), utilization };
+  const utilization = utilizationFor(approved, budget);
+  return { budget, approved, payroll, pending, remaining: budget.sub(approved), utilization };
 }
 
 export async function projectCommitted(tx: Prisma.TransactionClient, projectId: string, exclude?: string) {

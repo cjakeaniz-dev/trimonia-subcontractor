@@ -1,71 +1,104 @@
+import { NewRecordLink } from "@/components/record-action";
 import Link from "next/link";
 import { SpendingChart } from "@/components/spending-chart";
 import { DataTable } from "@/components/table";
 import { Cards, Heading, link, Panel } from "@/components/view";
-import { assignmentScope, expenseScope, type Actor } from "@/lib/access";
-import { transact } from "@/lib/db";
-import { summarize } from "@/lib/finance";
+import { assignmentScope, expenseScope, projectScope, type Actor } from "@/lib/access";
+import { db, transact } from "@/lib/db";
+import { budgetFor } from "@/lib/finance";
+import { utilizationFor } from "@/lib/financial-rules";
+import { projectFinance } from "@/lib/project-finance";
+import { workflowSettings } from "@/lib/workflow-settings";
 import { php, zero } from "@/lib/rules";
+import { spendingByAssignment } from "@/lib/subcontractor-report";
 
 export async function Dashboard({ actor }: { actor: Actor }) {
-  const { assignments, spending, pendingCount, pending } = await transact(async tx => {
-    const active = { AND: [assignmentScope(actor), { status: "ACTIVE" as const, project: { status: "ACTIVE" as const }, subcontractor: { isActive: true } }] };
+  const scoped = actor.role === "SUBCONTRACTOR";
+  const { assignments, projects, spending, pendingCount, pending, pendingTotal, billed, collected } = await transact(async tx => {
+    const project = { AND: [projectScope(actor), { status: "ACTIVE" as const }] };
+    const assignment = { AND: [assignmentScope(actor), { project }] };
     const pendingWhere = { AND: [expenseScope(actor), { status: "PENDING" as const }] };
-    const [assignments, spending, pendingCount, pending] = await Promise.all([
-      tx.projectSubcontractor.findMany({ where: active, include: { project: true, subcontractor: true, adjustments: { select: { delta: true } } } }),
-      tx.expense.groupBy({ by: ["assignmentId", "status"], where: { assignment: active, status: { in: ["PENDING", "APPROVED"] } }, _sum: { total: true } }),
+    const [assignments, projects, spending, pendingCount, pending, pendingTotal, billed, collected] = await Promise.all([
+      tx.projectSubcontractor.findMany({ where: assignment, include: { project: true, subcontractor: true, adjustments: { select: { delta: true } } } }),
+      tx.project.findMany({ where: project }),
+      spendingByAssignment(tx, assignment),
       tx.expense.count({ where: pendingWhere }),
       tx.expense.findMany({ where: pendingWhere, take: 5, orderBy: [{ submittedAt: "asc" }, { id: "asc" }], include: { assignment: { include: { project: true } } } }),
+      tx.expense.aggregate({ where: { ...pendingWhere, assignment: { AND: [assignment, { status: "ACTIVE", subcontractor: { isActive: true } }] } }, _sum: { total: true } }),
+      scoped ? null : tx.billing.aggregate({ where: { project }, _sum: { amount: true } }),
+      scoped ? null : tx.collection.aggregate({ where: { billing: { project } }, _sum: { amount: true } }),
     ]);
-    return { assignments, spending, pendingCount, pending };
+    return { assignments, projects, spending, pendingCount, pending, pendingTotal, billed, collected };
   });
-  const byAssignment = new Map<string, typeof spending>();
-  for (const row of spending) {
-    const entries = byAssignment.get(row.assignmentId) ?? [];
-    entries.push(row);
-    byAssignment.set(row.assignmentId, entries);
+  const [settings, financeReport] = await Promise.all([
+    workflowSettings(db), scoped ? null : projectFinance(actor, { project: "", from: "", to: "" }, true),
+  ]);
+  const finance = financeReport?.totals;
+  const sum = (key: "actual" | "material" | "payroll" | "other") => [...spending.values()].reduce((total, value) => total.add(value[key]), zero);
+  const active = assignments.filter(row => row.status === "ACTIVE" && row.subcontractor.isActive);
+  const original = scoped ? active.reduce((total, row) => total.add(row.initialBudget), zero) :
+    projects.reduce((total, row) => total.add(row.originalBudget), zero);
+  const revised = scoped ? active.reduce((total, row) => total.add(budgetFor(row)), zero) :
+    projects.reduce((total, row) => total.add(row.budget), zero);
+  const actual = sum("actual");
+  const use = utilizationFor(actual, revised);
+  const outstanding = (billed?._sum.amount ?? zero).sub(collected?._sum.amount ?? zero);
+  const groups = new Map(projects.map(project => [project.id, { code: project.code, actual: zero, revised: scoped ? zero : project.budget }]));
+  for (const row of assignments) {
+    const group = groups.get(row.projectId)!;
+    group.actual = group.actual.add(spending.get(row.id)?.actual ?? zero);
+    if (scoped && row.status === "ACTIVE" && row.subcontractor.isActive) group.revised = group.revised.add(budgetFor(row));
   }
-  const summaries = assignments.map(assignment => ({
-    ...assignment, ...summarize(assignment, byAssignment.get(assignment.id) ?? []),
-  }));
-  const sum = (key: "budget" | "approved" | "remaining" | "pending") => summaries.reduce((total, row) => total.add(row[key]), zero);
-  const projects = new Map<string, { code: string; approved: typeof zero; pending: typeof zero }>();
-  for (const row of summaries) {
-    const project = projects.get(row.projectId) ?? { code: row.project.code, approved: zero, pending: zero };
-    project.approved = project.approved.add(row.approved);
-    project.pending = project.pending.add(row.pending);
-    projects.set(row.projectId, project);
-  }
-  const chart = [...projects.values()].sort((a, b) => b.approved.comparedTo(a.approved) || b.pending.comparedTo(a.pending) || a.code.localeCompare(b.code))
-    .slice(0, 10).map(row => ({ code: row.code, approved: row.approved.toNumber(), pending: row.pending.toNumber() }));
-  const warnings = summaries.filter(row => row.utilization?.gte(80)).sort((a, b) => b.utilization!.comparedTo(a.utilization!));
-  return <><Heading featured title="Dashboard" subtitle="Budget and spending across your active assignments.">
-    <Link className="button" href="/expenses/new">New expense</Link>
+  const chart = [...groups.values()].sort((a, b) => b.actual.comparedTo(a.actual) || a.code.localeCompare(b.code)).slice(0, 10)
+    .map(row => ({ code: row.code, approved: row.actual.toNumber(), pending: row.revised.toNumber() }));
+  const warnings = active.map(row => {
+    const budget = budgetFor(row);
+    const spent = spending.get(row.id)?.actual ?? zero;
+    return { ...row, remaining: budget.sub(spent), utilization: utilizationFor(spent, budget) };
+  }).filter(row => row.remaining.lt(0) || row.utilization?.gte(settings.budgetWarningPercent))
+    .sort((a, b) => a.remaining.comparedTo(b.remaining));
+  const overBudget = new Set(warnings.filter(row => row.remaining.lt(0)).map(row => row.subcontractorId)).size;
+  return <><Heading featured title="Dashboard" subtitle={scoped ? "Your assignment budgets and spending on active projects." : "Financial activity across your active projects."}>
+    <NewRecordLink href="/expenses/new">New expense</NewRecordLink>
   </Heading>
     <Cards values={[
-      { label: "Allocated budget", icon: "budget", value: php(sum("budget")), detail: summaries.length + " active assignments" },
-      { label: "Approved spending", icon: "spending", value: php(sum("approved")) },
-      { label: "Remaining budget", icon: "remaining", value: php(sum("remaining")) },
-      { label: "Pending exposure", icon: "pending", value: php(sum("pending")), detail: "Active assignments" },
+      { label: scoped ? "Original allocations" : "Original project budgets", icon: "budget", value: php(original) },
+      { label: scoped ? "Revised allocations" : "Revised project budgets", icon: "budget", value: php(revised) },
+      { label: "Total actual expenses", icon: "spending", value: php(actual) },
+      { label: "Remaining budget", icon: "remaining", value: php(revised.sub(actual)) },
+      { label: "Material expenses", value: php(sum("material")) },
+      { label: "Paid payroll", value: php(sum("payroll")) },
+      { label: "Other expenses", value: php(sum("other")) },
+      { label: "Budget utilization", value: use ? use.toFixed(2) + "%" : "N/A" },
+      { label: "Pending exposure", icon: "pending", value: php(pendingTotal._sum.total ?? zero) },
+      ...(!scoped ? [
+        { label: "Client billings", value: php(billed?._sum.amount ?? zero) },
+        { label: "Client collections", value: php(collected?._sum.amount ?? zero) },
+        { label: "Outstanding receivables", value: php(outstanding) },
+        { label: "Outstanding payables", value: php(finance?.payable ?? zero) },
+        { label: "Billed margin", value: php(finance?.margin ?? zero) },
+        { label: "Net recorded cash", value: php(finance?.netCash ?? zero) },
+      ] : []),
+      { label: "Subcontractors over budget", value: String(overBudget) },
     ]}/>
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-      <Panel title={projects.size > 10 ? "Spending by project · Top 10" : "Spending by project"}><SpendingChart rows={chart}/></Panel>
+      <Panel title="Revised budget vs. actual by project"><SpendingChart comparison rows={chart}/></Panel>
       <Panel title="Budget alerts">{warnings.length ? <ul className="grid max-h-72 gap-2 overflow-auto">
         {warnings.map(row => <li key={row.id} className="rounded-md border border-[var(--border)] p-3">
           <Link className="font-semibold text-[var(--accent)]" href={"/assignments/" + row.id}>{row.scopeOfWork}</Link>
           <p className="muted text-xs">{row.project.name} · {row.subcontractor.companyName}</p>
-          <p className={row.utilization!.gte(100) ? "mt-2 text-[var(--danger)]" : "mt-2"}>{row.utilization!.toFixed(2)}% utilized{row.utilization!.gte(100) ? " · Ceiling reached" : ""}</p>
+          <p className={row.remaining.lte(0) ? "mt-2 text-[var(--danger)]" : "mt-2"}>
+            {row.utilization === null ? "Utilization N/A" : row.utilization.toFixed(2) + "% utilized"}
+            {row.remaining.lt(0) ? " · Over budget by " + php(row.remaining.neg()) : row.remaining.isZero() ? " · Ceiling reached" : ""}
+          </p>
         </li>)}
-      </ul> : <div className="empty-state grid justify-items-center gap-3">
-        <span className="metric-icon" data-tone="remaining"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l4 4L19 6"/></svg></span>
-        <p>No active assignments have reached 80% utilization.</p>
-      </div>}</Panel>
+      </ul> : <p className="empty-state">No active assignments have reached {settings.budgetWarningPercent}% utilization.</p>}</Panel>
     </div>
     <Panel title={`Pending expenses (${pendingCount})`}>
       <DataTable columns={["Supplier", "Project", "Total"]} rows={pending.map(row => [
         link(row.supplier, "/expenses/" + row.id), row.assignment.project.name, php(row.total),
       ])} empty="No expenses awaiting review."/>
-      <div><Link className="button secondary" href={actor.role === "SUBCONTRACTOR" ? "/expenses?status=PENDING" : "/approvals"}>View pending expenses</Link></div>
+      <div><Link className="button secondary" href={scoped ? "/expenses?status=PENDING" : "/approvals"}>View pending expenses</Link></div>
     </Panel>
   </>;
 }

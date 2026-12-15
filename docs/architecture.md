@@ -21,3 +21,9 @@ Use database transactions with serializable isolation or explicit row locking fo
 
 ## Money
 Use Prisma Decimal / PostgreSQL numeric for monetary values. Avoid JavaScript floats for calculations. Centralize rounding/formatting.
+
+## V2 financial boundaries
+
+Transaction services share the existing serializable mutation boundary and write audit records before commit. Source links identify mutually exclusive payment paths for approved expenses. Historical purchase receipts retain their linked expenses. Supplier and direct payments preserve the existing recognized cost. Project finance queries aggregate only an authorized project set from a consistent PostgreSQL snapshot. Export routes check sessions and roles independently of workspace navigation.
+
+System settings are stored as a singleton with defaults compatible with the existing workspace. Notifications are persisted for each user in the same transaction as review events. The notification title is generic and the linked workspace page rechecks record access.

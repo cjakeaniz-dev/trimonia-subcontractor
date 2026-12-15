@@ -6,6 +6,7 @@ import { expenseScope, projectScope } from "../src/lib/access";
 import { db } from "../src/lib/db";
 import { balances } from "../src/lib/finance";
 import { mutate } from "../src/lib/mutations";
+import { projectFinance } from "../src/lib/project-finance";
 import { reportWhere } from "../src/lib/report";
 import { receiptLink, uploadReceipt } from "../src/lib/storage";
 
@@ -106,6 +107,60 @@ test("PostgreSQL workflow enforces scoped access and serializes budget decisions
   await change(manager, expenseId, "APPROVED", "Verified");
   assert.equal((await summary()).remaining.toFixed(2), "596000.00");
   await assert.rejects(change(manager, expenseId, "APPROVED"), /status/);
+
+  await t.test("historical purchasing preserves commitments, expenses and supplier payments", async () => {
+    for (const operation of ["supplier", "stock-item", "purchase-order", "purchase-line", "approve-purchase", "cancel-purchase",
+      "vendor-payment", "receive-purchase", "stock-issue", "milestone", "progress-entry", "variation", "review-variation"]) {
+      await assert.rejects(mutate(admin, operation, {}), /Unknown operation/);
+    }
+    const supplier = await db.supplier.create({ data: { name: "Vendor " + run, nameKey: "vendor " + run, contact: "Contact" } });
+    const stock = await db.stockItem.create({ data: { sku: run, name: "Cable " + run, unit: "kg" } });
+    const otherAssignment = await create("assignment", { ...allocation, scopeOfWork: "Stock fixture", initialBudget: "5000" });
+    const order = await db.purchaseOrder.create({ data: {
+      assignmentId: otherAssignment, supplierId: supplier.id, reference: "PO", status: "APPROVED", orderedOn: new Date("2026-11-19"),
+      lines: { create: { stockItemId: stock.id, quantity: 10, unitPrice: 100 } },
+    }, include: { lines: true } });
+    await assert.rejects(mutate(admin, "adjust", { id: otherAssignment, delta: "-4000.01", reason: "Committed stock" }), /commitments/);
+    const receivedOn = new Date("2026-11-20");
+    const cost = await db.expense.create({ data: {
+      assignmentId: otherAssignment, categoryId: category.id, supplier: supplier.name, transactionDate: receivedOn,
+      description: "Historical material receipt", status: "APPROVED", submittedById: admin.id, submittedAt: receivedOn,
+      reviewedById: admin.id, reviewedAt: receivedOn, total: 600,
+    } });
+    const receipt = await db.purchaseReceipt.create({ data: {
+      lineId: order.lines[0].id, expenseId: cost.id, reference: "GR", quantity: 6, receivedOn, dueOn: new Date("2026-12-20"),
+    } });
+    await db.vendorPayment.create({ data: {
+      receiptId: receipt.id, reference: "Historical payment", paidOn: new Date("2026-11-25"), amount: 400,
+    } });
+    const fixture = await db.projectSubcontractor.findUniqueOrThrow({ where: { id: otherAssignment }, include: { adjustments: true } });
+    assert.equal((await balances(db, fixture)).approved.toFixed(2), "600.00");
+    const report = await projectFinance(manager, { project: projectId, from: "2026-11-20", to: "2026-11-30" });
+    assert.equal(report.totals.cost.toFixed(2), "4600.00");
+    assert.equal(report.totals.payable.toFixed(2), "200.00");
+    assert.equal(report.totals.netCash.toFixed(2), "-400.00");
+    assert.equal((await projectFinance(manager, { project: hiddenProject, from: "", to: "" })).rows.length, 0);
+
+  });
+
+
+  await t.test("retired cash advance workflows preserve historical cash without duplicating costs", async () => {
+    await assert.rejects(mutate(admin, "cash-advance", {}), /Unknown operation/);
+    await assert.rejects(mutate(admin, "advance-settlement", {}), /Unknown operation/);
+    const advance = await db.cashAdvance.create({ data: {
+      assignmentId, reference: "Legacy", purpose: "Historical fixture", amount: 10000, releasedOn: new Date("2026-11-19"),
+      settlements: { create: [
+        { expenseId, reference: "Legacy liquidation", amount: 4000, settledOn: new Date("2026-11-21") },
+        { reference: "Legacy return", amount: 6000, settledOn: new Date("2026-11-21") },
+      ] },
+    } });
+    const report = await projectFinance(manager, { project: projectId, from: "2026-11-19", to: "2026-11-21" });
+    assert.equal(report.totals.historicalCashAdjustment.toFixed(2), "-4000.00");
+    assert.equal(report.totals.cost.toFixed(2), "4600.00");
+    assert.equal((await summary()).approved.toFixed(2), "4000.00");
+    await assert.rejects(db.cashAdvance.update({ where: { id: advance.id }, data: { purpose: "Changed" } }), /immutable/);
+  });
+
   await assert.rejects(mutate(submitter, "expense", { ...draft, id: expenseId }), /own drafts/);
   const rejected = await add("100.00");
   await assert.rejects(change(manager, rejected, "REJECTED", " "), /reason/);
@@ -123,9 +178,39 @@ test("PostgreSQL workflow enforces scoped access and serializes budget decisions
   const report = await db.expense.aggregate({
     where: reportWhere(manager, { project: projectId, status: "APPROVED", from: "2026-11-20", to: "2026-11-20" }), _sum: { total: true },
   });
-  assert.ok(report._sum.total?.eq(result.approved));
+  assert.ok(report._sum.total?.eq(result.approved.add(600)));
   assert.equal(await db.auditLog.count({ where: { entityId: expenseId, action: "APPROVED", actorId: manager.id } }), 1);
   assert.equal(await db.auditLog.count({ where: { entityId: assignmentId, action: "ADJUST_BUDGET" } }), 1);
+
+  await t.test("approval thresholds are enforced and notifications belong to their recipients", async () => {
+    const input = { budgetWarningPercent: "75", managerApprovalLimit: "50" };
+    await assert.rejects(mutate(manager, "workflow-settings", input), /Administrator/);
+    await mutate(admin, "workflow-settings", input);
+    try {
+      const restricted = await add("55");
+      await assert.rejects(change(manager, restricted, "APPROVED"), /administrator review/);
+      await assert.rejects(change(manager, restricted, "REJECTED", "Test"), /administrator review/);
+      assert.equal(await db.notification.count({ where: { userId: manager.id, href: "/expenses/" + restricted } }), 0);
+      await change(admin, restricted, "APPROVED");
+      const notification = await db.notification.findFirstOrThrow({
+        where: { userId: submitter.id, href: "/expenses/" + restricted, title: "Your expense was approved" },
+      });
+      await mutate(outsider, "notification-read", { id: notification.id });
+      assert.equal((await db.notification.findUniqueOrThrow({ where: { id: notification.id } })).readAt, null);
+      await mutate(submitter, "notification-read", { id: notification.id });
+      assert.ok((await db.notification.findUniqueOrThrow({ where: { id: notification.id } })).readAt);
+      await mutate(manager, "expense-payment", { id: restricted, amount: "25", paidOn: "2026-11-21", reference: "Direct" });
+      await assert.rejects(mutate(manager, "expense-payment", { id: restricted, amount: "30.01", paidOn: "2026-11-21", reference: "Over" }), /outstanding/);
+      await assert.rejects(mutate(manager, "expense-payment", { id: expenseId, amount: "1", paidOn: "2026-11-21", reference: "Already settled" }), /alternate settlement/);
+      const report = await projectFinance(manager, { project: projectId, from: "2026-11-21", to: "2026-11-21" });
+      assert.equal(report.totals.expensePayments.toFixed(2), "25.00");
+      assert.equal(report.totals.historicalCashAdjustment.toFixed(2), "6000.00");
+      assert.equal(report.totals.netCash.toFixed(2), "5975.00");
+    } finally {
+      await mutate(admin, "workflow-settings", { budgetWarningPercent: "80", managerApprovalLimit: "" });
+    }
+  });
+
 
   const contenders = await Promise.allSettled([
     create("assignment", { ...allocation, scopeOfWork: "First concurrent allocation", initialBudget: "300000" }),
@@ -133,4 +218,136 @@ test("PostgreSQL workflow enforces scoped access and serializes budget decisions
   ]);
   assert.equal(contenders.filter(outcome => outcome.status === "fulfilled").length, 1);
   assert.match(String(contenders.find(outcome => outcome.status === "rejected")?.reason), /exceeds project budget/);
+});
+
+test("financial revisions reconcile payroll, budget history, reports and concurrent collections", { skip: !enabled }, async () => {
+  const stamp = randomUUID();
+  const admin = await db.user.create({ data: {
+    name: "Finance test administrator", email: "finance-" + stamp + "@example.test", role: "ADMIN", passwordHash: "fixture",
+  } });
+  const manager = await db.user.create({ data: {
+    name: "Unassigned manager", email: "finance-manager-" + stamp + "@example.test", role: "MANAGER", passwordHash: "fixture",
+  } });
+  const subcontractor = await db.user.create({ data: {
+    name: "Company user", email: "finance-company-" + stamp + "@example.test", role: "SUBCONTRACTOR", passwordHash: "fixture",
+  } });
+  const create = async (operation: string, data: Record<string, unknown>) => (await mutate(admin, operation, data)).split("/").at(-1)!;
+  const projectId = await create("project", { code: stamp, name: "Finance verification", description: "", location: "Manila",
+    startDate: "2026-01-01", targetDate: "2027-01-01", budget: "500", status: "ACTIVE" });
+  const companyId = await create("company", { companyName: "Finance contractor", contactName: "Tester", email: "contractor@example.test", phone: "123", isActive: true });
+  const allocation = { projectId, subcontractorId: companyId, scopeOfWork: "Fixture", initialBudget: "100", status: "ACTIVE" };
+  const assignmentId = await create("assignment", allocation);
+  const smallAssignment = await create("assignment", { ...allocation, scopeOfWork: "Zero budget scope", initialBudget: "0" });
+  await db.subcontractorUserMembership.create({ data: { userId: subcontractor.id, subcontractorId: companyId } });
+  const payroll = { assignmentId, worker: "Worker One", designation: "Installer", periodStart: "2026-10-01", periodEnd: "2026-10-15",
+    basis: "DAILY", rate: "10.01", days: "5.5", overtime: "20.03", allowances: "2.50", deductions: "1.05", paidOn: "", reference: "", status: "PENDING" };
+  await assert.rejects(mutate(subcontractor, "payroll", payroll), /staff access/);
+  await assert.rejects(mutate(manager, "payroll", payroll), /unavailable/);
+  const payrollAttempts = await Promise.allSettled([create("payroll", payroll), create("payroll", { ...payroll, worker: "WORKER  ONE" })]);
+  const successfulPayroll = payrollAttempts.filter(result => result.status === "fulfilled");
+  assert.equal(successfulPayroll.length, 1);
+  const payrollId = successfulPayroll[0].value;
+  const pending = await db.payroll.findUniqueOrThrow({ where: { id: payrollId } });
+  assert.equal(pending.gross.toFixed(2), "77.59");
+  assert.equal(pending.net.toFixed(2), "76.54");
+  const readBalance = async (id: string) => balances(db, await db.projectSubcontractor.findUniqueOrThrow({ where: { id }, include: { adjustments: true } }));
+  assert.equal((await readBalance(assignmentId)).approved.toFixed(2), "0.00");
+  const paid = { ...payroll, id: payrollId, status: "PAID", paidOn: "2026-10-16", reference: "Payroll 001" };
+  const payAttempts = await Promise.allSettled([mutate(admin, "payroll", paid), mutate(admin, "payroll", paid)]);
+  assert.equal(payAttempts.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal((await readBalance(assignmentId)).approved.toFixed(2), "76.54");
+  assert.equal(await db.expense.count({ where: { assignmentId } }), 0);
+  const zeroBudgetPay = await create("payroll", { ...payroll, assignmentId: smallAssignment, worker: "Worker Two", status: "PAID",
+    basis: "FIXED", rate: "40", overtime: "0", allowances: "0", deductions: "0", paidOn: "2026-11-01", reference: "Payroll 002" });
+  assert.equal((await readBalance(smallAssignment)).remaining.toFixed(2), "-40.00");
+  assert.equal((await readBalance(smallAssignment)).utilization, null);
+  await assert.rejects(mutate(admin, "adjust", { id: assignmentId, delta: "-24", reason: "Too low" }), /approved spending/);
+  await mutate(admin, "adjust", { id: assignmentId, delta: "20", reason: "Add contingency" });
+  await mutate(admin, "adjust", { id: assignmentId, delta: "-10", reason: "Release contingency" });
+  await assert.rejects(mutate(manager, "adjust-project", { id: projectId, delta: "25", reason: "No access" }), /Administrator/);
+  await mutate(admin, "adjust-project", { id: projectId, delta: "50", reason: "Scope change" });
+  await mutate(admin, "adjust-project", { id: projectId, delta: "-25", reason: "Release reserve" });
+  await assert.rejects(mutate(admin, "adjust-project", { id: projectId, delta: "-416", reason: "Too low" }), /below the active/);
+  const revisions = await db.projectBudgetAdjustment.findMany({ where: { projectId }, orderBy: { previousBudget: "asc" } });
+  assert.deepEqual(revisions.map(row => [row.previousBudget.toFixed(2), row.delta.toFixed(2), row.newBudget.toFixed(2)]),
+    [["500.00", "50.00", "550.00"], ["550.00", "-25.00", "525.00"]]);
+  assert.ok(revisions.every(row => row.createdById === admin.id && row.reason));
+  const assignmentHistory = await db.budgetAdjustment.findMany({ where: { assignmentId }, orderBy: { previousBudget: "asc" } });
+  assert.deepEqual(assignmentHistory.map(row => row.newBudget.toFixed(2)), ["120.00", "110.00"]);
+  await assert.rejects(db.budgetAdjustment.update({ where: { id: assignmentHistory[0].id }, data: { reason: "Overwrite" } }), /immutable/);
+
+  const { subcontractorReport, reportRow } = await import("../src/lib/subcontractor-report");
+  const { excelReport, pdfReport } = await import("../src/lib/report-export");
+  const { billingBalance } = await import("../src/lib/financial-rules");
+  const { default: ExcelJS } = await import("exceljs");
+  const filters = { project: projectId, from: "2026-10-01", to: "2026-10-31" };
+  const report = await subcontractorReport(subcontractor, filters);
+  assert.equal(report.rows.length, 1);
+  assert.equal(report.rows[0].status, "Over budget");
+  assert.equal(report.totals.payroll.toFixed(2), "76.54");
+  assert.equal(report.totals.lifetime.toFixed(2), "116.54");
+  assert.equal(report.totals.remaining.toFixed(2), "-6.54");
+  assert.equal((await subcontractorReport(manager, filters)).rows.length, 0);
+  const values = [...report.rows.map(reportRow), reportRow(report.totals)];
+  const pdf = Buffer.from(await pdfReport(values, "Verification fixture"));
+  assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
+  assert.match(pdf.toString("latin1"), /%%EOF/);
+  const workbook = new ExcelJS.Workbook();
+  const spreadsheet = await excelReport(values, "Verification fixture");
+  const bytes = new ArrayBuffer(spreadsheet.byteLength);
+  new Uint8Array(bytes).set(spreadsheet);
+  await workbook.xlsx.load(bytes);
+  const sheet = workbook.getWorksheet(1)!;
+  assert.equal(sheet.getCell("F5").value, 0);
+  assert.equal(sheet.getCell("G5").value, 76.54);
+  assert.equal(sheet.getCell("K5").value, -6.54);
+  await mutate(admin, "cancel-payroll", { id: zeroBudgetPay, reason: "Payment reversed" });
+  assert.equal((await readBalance(smallAssignment)).approved.toFixed(2), "0.00");
+
+  const clientName = "Finance client " + stamp;
+  await mutate(admin, "client", { name: clientName });
+  const client = await db.client.findUniqueOrThrow({ where: { name: clientName } });
+  await mutate(admin, "project-contract", { projectId, clientId: client.id, contractAmount: "200" });
+  const billData = { requestId: randomUUID(), projectId, description: "Contract draw", billedOn: "2026-10-15", dueOn: "2026-11-15", amount: "100" };
+  await assert.rejects(mutate(manager, "billing", billData), /active project/);
+  const bills = await Promise.allSettled([create("billing", billData), create("billing", billData)]);
+  const issued = bills.filter(result => result.status === "fulfilled");
+  assert.equal(issued.length, 1);
+  const billingId = issued[0].value;
+  const bill = await db.billing.findUniqueOrThrow({ where: { id: billingId } });
+  const payment = { id: billingId, requestId: randomUUID(), amount: "30.25", paidOn: "2026-10-16", method: "Bank transfer", reference: "TX 001", remarks: "" };
+  await assert.rejects(mutate(subcontractor, "collection", payment), /staff access/);
+  await assert.rejects(mutate(manager, "collection", payment), /unavailable/);
+  assert.equal(billingBalance(bill.amount, [], bill.dueOn, new Date("2026-10-18")).status, "UNPAID");
+  const duplicates = await Promise.allSettled([mutate(admin, "collection", payment), mutate(admin, "collection", payment)]);
+  assert.equal(duplicates.filter(result => result.status === "fulfilled").length, 1);
+  await assert.rejects(mutate(admin, "collection", { ...payment, requestId: randomUUID(), reference: "tx   001" }), /already been recorded/);
+  const partial = await db.collection.findMany({ where: { billingId } });
+  assert.equal(billingBalance(bill.amount, partial, bill.dueOn, new Date("2026-10-18")).status, "PARTIALLY_PAID");
+  assert.equal(billingBalance(bill.amount, partial, bill.dueOn, new Date("2026-11-16")).status, "OVERDUE");
+  assert.equal(billingBalance(bill.amount, partial, bill.dueOn).outstanding.toFixed(2), "69.75");
+  const remainder = { ...payment, amount: "69.75" };
+  const collections = await Promise.allSettled([
+    mutate(admin, "collection", { ...remainder, requestId: randomUUID(), reference: "TX 002" }),
+    mutate(admin, "collection", { ...remainder, requestId: randomUUID(), reference: "TX 003" }),
+  ]);
+  assert.equal(collections.filter(result => result.status === "fulfilled").length, 1);
+  const paidInFull = billingBalance(bill.amount, await db.collection.findMany({ where: { billingId } }), bill.dueOn);
+  assert.equal(paidInFull.outstanding.toFixed(2), "0.00");
+  assert.equal(paidInFull.status, "PAID");
+  assert.equal(await db.auditLog.count({ where: { entityId: billingId, action: "COLLECT" } }), 2);
+  const project = await db.project.findUniqueOrThrow({ where: { id: projectId } });
+  assert.equal(project.originalBudget.toFixed(2), "500.00");
+  assert.equal(project.budget.toFixed(2), "525.00");
+  assert.equal(project.contractAmount.sub(bill.amount).toFixed(2), "100.00");
+
+  await db.variationOrder.create({ data: {
+    projectId, reference: "VO-1", description: "Historical contract adjustment", delta: 25,
+    status: "APPROVED", reviewedAt: new Date(), reviewRemarks: "Client accepted",
+    previousContract: 175, revisedContract: 200,
+  } });
+  await assert.rejects(mutate(admin, "project-contract", { projectId, clientId: client.id, contractAmount: "99" }), /below issued billings/);
+  await mutate(admin, "project-contract", { projectId, clientId: client.id, contractAmount: "210" });
+  assert.equal((await db.project.findUniqueOrThrow({ where: { id: projectId } })).contractAmount.toFixed(2), "210.00");
+
 });

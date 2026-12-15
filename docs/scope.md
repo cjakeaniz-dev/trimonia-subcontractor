@@ -1,30 +1,7 @@
-# MVP Scope
+# CCBM V2 scope
 
-## Goal
-Provide a web app for a general construction contractor to monitor subcontractor-specific expense budgets, material purchases, approval status, and remaining allocations.
+CCBM V2 extends Trimonia for a single general contractor operating in PHP. It retains existing project and company memberships, project and subcontractor budget ceilings, expense and receipt approvals, payroll, client invoices and collections.
 
-## Example
-Electrical subcontractor assigned PHP 600,000. An expense includes screws 10 kg × PHP 250 = PHP 2,500 and cement 5 bags × PHP 300 = PHP 1,500. Submitted items await review; approved items count toward spent budget; remaining balance is PHP 596,000 after approval if no other approved expenses exist.
+The target includes reporting of historical supplier balances, approval permissions, in-app notifications, settings, and cross-module analytics and exports. Financial records retain their originating workflow and transaction history. See the [implementation plan](implementation-plan.md) for acceptance criteria and the [tracker](tasks.md) for delivery status.
 
-## Included
-- Secure authentication and role/project-scoped access
-- Projects and subcontractor profiles
-- Project-subcontractor assignments and budgets
-- Budget adjustments with reasons and audit trail
-- Expense requests with multiple item lines, categories, suppliers, dates, receipt attachments
-- Approval/rejection and budget enforcement
-- Dashboard and searchable tables
-- Reports and CSV export
-- User management and audit events
-- Responsive light/dark interface
-
-## Excluded
-- Full accounting/GL, tax filing, invoicing, payroll
-- Cash advances, actual disbursement, liquidation/reconciliation
-- Purchase orders, inventory stock ledger, warehouse management
-- Construction scheduling/Gantt, progress billing
-- Offline sync, mobile native app, GPS/biometrics
-- Payment gateway, AI, multi-company SaaS billing
-
-## Assumptions
-Single contractor organization; PHP as default currency; contractor administrators control project budgets. Scope of project manager permissions is limited to explicitly assigned projects. Multiple subcontractor assignments may exist within a project; an assignment is the financial tracking boundary.
+Cash advances and liquidation, procurement, inventory, milestone and variation workflows, full accounting, general ledger, statutory payroll compliance, BIM and GPS tracking are outside this release.

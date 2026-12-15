@@ -1,4 +1,6 @@
-# Codex Progress / Handoff
+# CCBM Progress and Handoff
+
+The V2 implementation passed local release checks on fresh and upgraded PostgreSQL databases with private RustFS storage. Staging smoke tests and production rollout require a deployment target. See [V2 verification](#v2-verification-checkpoint) for the evidence and [deployment](deployment.md) for rollout. Earlier sections preserve baseline history.
 
 ## 2026-11-23
 
@@ -57,3 +59,105 @@ Added clickable parent links and record names to the workspace header. Breadcrum
 ### Product name
 
 Renamed the product to Trimonia in the browser title, login screen, workspace sidebar, and README. The production build passed and Chromium verified the new name on the local site and signed in with the existing demo administrator.
+
+### Vercel demo seed (2026-11-27)
+
+Reproduced `npx prisma db seed` exiting successfully without running a seed. Registered the existing npm seed command as the Prisma hook and routed CI through that hook so the existing database-backed checks exercise it. On a fresh disposable local PostgreSQL database, all three migrations applied, the Prisma hook ran the standard seed, the cloud-enabled demo seed created the sample records, and a second demo run skipped the existing project. Lint, typecheck, five unit tests, and the production build passed. Vercel redeployment remains unverified.
+
+## Client financial revisions (2026-12-04)
+
+Added payroll, client billing and collections, immutable project and assignment budget history, the subcontractor financial summary, PDF and XLSX exports, and dashboard reconciliation. See [financial revisions](financial-revisions.md) for scope, permissions, and calculation dates.
+
+### Verified on disposable local services
+
+- Applied the three original migrations, inserted legacy fixtures, then applied `20261204000000_financial_revisions`. Verified the original project ceiling remained PHP 1,000 and legacy assignment revisions were backfilled as PHP 500 → 525 → 515. Confirmed the Materials flag on the pre-migration category row.
+- Standard seed and opt-in demo seed passed. Used the disposable PostgreSQL database `ccbm_finance_verify` and private RustFS bucket `ccbm-finance-verify`.
+- Node 22.23.5 lint, TypeScript, six unit tests, and the production build passed. The PostgreSQL and RustFS integration suite passed four tests including nested tests, with zero skips. It checked reconciliations, scope isolation, concurrent payroll and collection submissions, immutability, and workbook values.
+- Rendered a 65-row PDF over three landscape pages using Poppler. Inspected repeated column headers, wrapped project/company names, and the highlighted total row.
+- The first expanded Chromium run passed demo sign-ins and reached the new payroll flow. The workspace test then attempted an administrator-only budget edit from the browser it had previously signed out. The test now signs back in before entering that workflow. A later run found that client creation committed successfully but left the billing screen stale after a same-route redirect. Successful client, contract, and collection submissions now reload their destination after commit. The report drill-down uses a direct link so filtered transaction data loads reliably.
+- Final Chromium run passed both tests against the production build. The main workflow covered existing expense approval, receipt access, and CSV, then verified payroll payment, project revision history, contract setup, partial collection, report drill-down, authenticated PDF/XLSX downloads, and dashboard balances. The demo test verified role navigation and login for all three seeded accounts.
+- Verification used local disposable services. Production deployment and production data were outside this run.
+
+### Changed files
+
+- Workspace and design system — `src/app/(workspace)/[[...path]]/page.tsx`, `src/app/globals.css`, `src/app/actions.ts`, `src/components/forms.tsx`, `src/components/shell.tsx`, `src/components/spending-chart.tsx`, `src/features/assignments.tsx`, `src/features/dashboard.tsx`, `src/features/directories.tsx`, and `src/lib/breadcrumbs.ts`.
+- New modules — `src/features/payroll.tsx`, `src/features/billing.tsx`, `src/features/subcontractor-report.tsx`, and `src/features/print-report.tsx`.
+- Financial and export services — `src/lib/finance.ts`, `src/lib/mutations.ts`, the new `src/lib/financial-rules.ts`, `src/lib/subcontractor-report.ts`, `src/lib/report-export.ts`, and `src/app/api/subcontractor-report/route.ts`.
+- Persistence and build — `prisma/schema.prisma`, `prisma/seed.ts`, `prisma/demo.ts`, the new financial migration, `next.config.ts`, `package.json`, and `package-lock.json`.
+- Verification — `tests/rules.test.ts`, `tests/integration.test.ts`, and `tests/e2e/workflow.spec.ts`.
+- Documentation — `README.md`, `docs/README.md`, `docs/business-rules.md`, `docs/database.md`, `docs/decisions.md`, `docs/deployment.md`, `docs/progress.md`, `docs/requirements.md`, `docs/scope.md`, `docs/tasks.md`, `docs/testing.md`, `docs/ui-pages.md`, and the new `docs/financial-revisions.md`.
+
+## CCBM V2 baseline
+
+The starting checkout contains uncommitted financial-revision changes and historical local verification above. Preserve those changes. Source and schema include budget revisions, expense approvals/receipts, payroll, contract fields, receivables and consolidated PDF/XLSX. No persisted cash advances, procurement, inventory, payables, milestone/variation workflows, notifications or configurable approval policy were present. Existing dashboard is budget oriented. V2 phases and release gates are tracked in the implementation plan and task tracker.
+
+Cash advance persistence, workspace, and regression coverage added. Five migrations applied to new disposable PostgreSQL database `ccbm_v2_checks_20261205`; standard seed and database integration passed with 5 tests including private storage and the new advance scenario. The 6 unit tests passed using standalone Node 20.15. The app-bundled Node binary failed to load Prisma's native engine due to macOS team signature validation, so use standalone Node. Continue with the remaining release checks and V2 phases in the tracker.
+
+Cash advance phase also passed lint, TypeScript and the production build. Its workspace routes are available through the existing catch-all route. Browser verification of new controls remains part of the V2 release gate.
+
+### V2 verification checkpoint
+
+- PostgreSQL and private RustFS integration passed all 7 tests with Node 24.22.3, including concurrent purchase receipts, stock issues and supplier payments, advance settlement, project report reconciliation, approval limits, exclusive settlement sources, and recipient-only notice updates.
+- A disposable database with the three legacy migrations accepted a seeded project, assignment, revision and approved expense. The upgrade preserved the PHP 1,000 ceiling, the PHP 500 → 525 revision, the PHP 100 approved expense and the materials classification. No cash records were inferred from the legacy expense.
+- Lint, TypeScript, 6 unit tests, and optimized production build passed. A 65-project PDF sample rendered to three pages with repeated headings, wrapped project names, and a visible total.
+- All ten migrations applied to a fresh disposable database, standard seed succeeded, and a second demo seed preserved the existing sample workspace. The upgraded fixture assertions passed again after the final supplier migration, and Prisma reported no schema drift.
+- Both Chromium tests passed against the optimized V2 build (59.2 seconds). The main workflow exercised the original expense, receipt, payroll, budget, billing, and report flow, then completed cash release, liquidation and return, procurement and partial payment, stock issuance, progress, a variation, all three project finance exports plus subcontractor access denial, notifications, and settings access. The demo test verified sign-in and navigation for all three roles.
+- Staging smoke tests, a target-specific rollback rehearsal, and production rollout remain open because no deployment target was supplied.
+
+### Persistent workspace navigation
+
+Moved workspace chrome into a shared layout and kept the loading indicator inside the page area. Breadcrumbs still resolve from the active route and access scope. Lint, TypeScript, the production build, and all three Chromium workflows passed, including navigation with an intentionally delayed response.
+
+### Cash advance workflow retired
+
+Removed the menu entry, routes, and server write operations. Kept the existing tables and migration history. Project finance shows net historical movements as a historical cash adjustment, and previously liquidated expenses remain protected from direct payment. Lint, TypeScript, six unit tests, and seven PostgreSQL integration tests passed.
+
+The production build and all three Chromium tests passed from an isolated build. The financial workflow verified that the cash advance menu entry is absent and the former route is unavailable.
+
+### Project Controls, Procurement and Inventory retired
+
+Removed these modules' navigation, routes and write actions. Existing database records, recognized costs and purchase commitments remain. Existing supplier obligations can be paid through Accounts payable. Administrators can adjust current contracts through Client billing with an audit record. Lint, TypeScript, six unit tests, seven PostgreSQL integration tests, three Chromium tests and the production build passed.
+
+Numeric entry formatting covers shared forms and expense line items. Type checking, ESLint, all seven unit tests and the production build passed. Browser workflows were not run for this change.
+
+### Accounts payable retired
+
+Verified the admin dashboard omits the menu item and both former routes show Page unavailable in Chromium. Seven unit tests, seven integration tests, lint, type checking and an isolated production build passed. Integration coverage includes rejected vendor-payment writes and reconciliation of historical balances and cash.
+
+Grouped workspace navigation by task. Chromium confirmed role-specific groups and mobile navigation for all three demo roles. ESLint, TypeScript and all seven unit tests passed.
+
+### Workspace form layout
+
+Verified report filtering and field widths at a 390-pixel viewport on Reports, New project, New expense, New payroll and New user. The isolated production build and Chromium financial workflow passed, including project field order and persisted expense, payroll and billing submissions. Lint, TypeScript and seven unit tests passed.
+
+Verified DM Sans loaded on Reports in Chromium at 1280px and 390px. Body text measured 13px, headings measured 32px and 28px respectively, and mobile selects measured 16px. Lint, type checking, seven unit tests and an isolated production build passed.
+
+### Report display
+
+Fixed Financial summary overflowing to 1,617px on a 390px viewport. Chromium verified all three report routes at 390px and 1280px. Additional checks covered the summary at 320px, 768px, 1024px and 1440px and confirmed its 13 print columns. Lint, TypeScript, seven unit tests, the isolated production build and both report-layout and financial workflow browser tests passed.
+
+### Report table presentation
+
+Verified grouped financial headers, formatted amounts, the summary footer and all 13 detail columns in print media. Desktop and mobile report layout and the full financial browser workflow passed on a fresh test schema. An earlier run against the reused test database timed out during test user setup. Lint, type checking, seven unit tests and the production build passed.
+
+### New record dialogs
+
+Verified all six primary creation dialogs open and close at 390px. The production financial workflow passed on a fresh test schema, including persisted payroll entry, assignment preselection, Escape to return to the assignment and creation of client, supplier, project, subcontractor, expense, billing and user records. The production build, lint, type checking and seven unit tests passed.
+
+### Dialog scrolling and presentation
+
+Verified New payroll at 390px and 1280px widths with a 650px viewport height. Only its content scrolled, the header stayed in place, the Save button was reachable and the form fit horizontally. Checked the live dialog and passed the production build, financial browser workflow, lint, type checking and seven unit tests.
+
+### Form field styling
+
+Verified payroll text entry, date selection, decimal inputs and dropdowns in Chromium on a 1280px light viewport and a 390px dark viewport. The focused field measured 44px tall with a 3px ring, and mobile input text measured 16px. Lint, type checking, seven unit tests, the isolated production build and the financial workflow browser test passed.
+
+### Modal action footer
+
+Verified Close and Save payroll remain aligned and visible at 390px and 1280px while the form scrolls. Checked required-field validation and dismissal on the live application. The production financial workflow, seven unit tests, lint, type checking, and isolated production build passed.
+
+Added DEMO-CLINIC-02 in the local demo database. Verified three expense states, two payroll states and a partial client collection. New and Edit controls passed the isolated production financial workflow and build.
+
+### Local presentation portfolio
+
+Fresh migrations and the main and demo seeds succeeded in `demo_portfolio`. Verified 20 projects, 39 assignments, 115 expenses, 76 payroll records, 38 invoices and 22 collections. A second portfolio seed returned the same counts. Chromium verified sign-in and portfolio views for all three demo roles. Lint, TypeScript, seven unit tests and the isolated production build passed.

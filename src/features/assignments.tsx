@@ -1,13 +1,15 @@
+import { NewRecordLink } from "@/components/record-action";
 import type { Prisma } from "@prisma/client";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EditDialog } from "@/components/edit-dialog";
 import { ActionForm } from "@/components/forms";
 import { DataTable } from "@/components/table";
 import { badge, Cards, dateOnly, dateTime, Filters, Heading, Input, link, pageOf, pageSize, Pages, Panel, Select, statuses, text, type Query } from "@/components/view";
 import { assignmentScope, expenseScope, type Actor } from "@/lib/access";
+import { workflowSettings } from "@/lib/workflow-settings";
 import { db } from "@/lib/db";
 import { balances, budgetFor } from "@/lib/finance";
+import { purchaseCommitment } from "@/lib/purchase-commitments";
 import { php } from "@/lib/rules";
 
 export async function AssignmentList({ actor, query, path, projectId, companyId }: {
@@ -42,7 +44,7 @@ export async function AssignmentList({ actor, query, path, projectId, companyId 
 export async function AssignmentDetail({ actor, id, query }: { actor: Actor; id: string; query: Query }) {
   const assignment = await db.projectSubcontractor.findFirst({
     where: { AND: [assignmentScope(actor), { id }] },
-    include: { project: true, subcontractor: true, adjustments: { orderBy: { createdAt: "desc" } } },
+    include: { project: true, subcontractor: true, adjustments: { orderBy: { createdAt: "desc" }, include: { createdBy: { select: { name: true } } } } },
   });
   if (!assignment) notFound();
   const expenseWhere = { AND: [expenseScope(actor), { assignmentId: id }] };
@@ -52,6 +54,9 @@ export async function AssignmentDetail({ actor, id, query }: { actor: Actor; id:
     db.expense.count({ where: expenseWhere }),
   ]);
   const active = assignment.status === "ACTIVE" && assignment.project.status === "ACTIVE" && assignment.subcontractor.isActive;
+  const [{ budgetWarningPercent }, committed] = await Promise.all([
+    workflowSettings(db), purchaseCommitment(db, assignment.id),
+  ]);
   return <><Heading featured title={assignment.scopeOfWork} subtitle={`${assignment.project.name} · ${assignment.subcontractor.companyName} · ${badge(assignment.status).text}`}>
     <div className="flex flex-wrap gap-2">
       {actor.role === "ADMIN" && <EditDialog title="Edit assignment"><ActionForm operation="assignment" id={id} confirm="Save these assignment changes?">
@@ -61,20 +66,24 @@ export async function AssignmentDetail({ actor, id, query }: { actor: Actor; id:
         <div className="fields"><Input label="Scope of work" name="scopeOfWork" defaultValue={assignment.scopeOfWork} required maxLength={180}/>
           <Select label="Status" name="status" options={statuses} value={assignment.status}/></div>
       </ActionForm></EditDialog>}
-      {active && <Link className="button" href={"/expenses/new?assignment=" + id}>New expense</Link>}
+      {active && actor.role !== "SUBCONTRACTOR" && <NewRecordLink href={"/payroll/new?assignment=" + id} secondary>New payroll</NewRecordLink>}
+      {active && <NewRecordLink href={"/expenses/new?assignment=" + id}>New expense</NewRecordLink>}
     </div>
   </Heading>
     <Cards values={[
-      { label: "Assignment budget", icon: "budget", value: php(summary.budget), detail: "Includes adjustments" },
+      { label: "Assignment budget", icon: "budget", value: php(summary.budget), detail: "Original " + php(assignment.initialBudget) },
       { label: "Approved spending", icon: "spending", value: php(summary.approved), detail: summary.utilization === null ? "Utilization N/A" : summary.utilization.toFixed(2) + "% utilized" },
+      { label: "Paid payroll", icon: "spending", value: php(summary.payroll) },
       { label: "Remaining", icon: "remaining", value: php(summary.remaining) }, { label: "Pending exposure", icon: "pending", value: php(summary.pending) },
+      { label: "Open purchase commitments", value: php(committed) },
+      { label: "Uncommitted budget", value: php(summary.remaining.sub(committed)) },
     ]}/>
-    {summary.utilization?.gte(80) && <p className="error" role="status">{summary.utilization.gte(100) ? "Budget ceiling reached." : "At least 80% of the budget is used."}</p>}
+    {(summary.remaining.lt(0) || summary.utilization?.gte(budgetWarningPercent)) && <p className="error" role="status">{summary.remaining.lt(0) ? "Actual expenses exceed the revised budget." : summary.utilization?.gte(100) ? "Budget ceiling reached." : "At least " + budgetWarningPercent + "% of the budget is used."}</p>}
     <Panel title="Expenses"><DataTable columns={["Supplier", "Date", "Status", "Total"]} rows={expenses.map(row => [
       link(row.supplier, "/expenses/" + row.id + "?from=assignment"), dateOnly(row.transactionDate), badge(row.status), php(row.total),
     ])}/><Pages path={"/assignments/" + id} query={query} count={count}/></Panel>
-    <Panel title="Budget adjustments"><DataTable columns={["Date", "Amount", "Reason"]} rows={assignment.adjustments.map(row => [
-      dateTime(row.createdAt), php(row.delta), row.reason,
+    <Panel title="Budget adjustments"><DataTable columns={["Date", "Previous budget", "Adjustment", "Revised budget", "Reason", "Changed by"]} rows={assignment.adjustments.map(row => [
+      dateTime(row.createdAt), row.previousBudget ? php(row.previousBudget) : "—", php(row.delta), row.newBudget ? php(row.newBudget) : "—", row.reason, row.createdBy.name,
     ])}/>
     {actor.role === "ADMIN" && active && <ActionForm operation="adjust" id={id} label="Apply adjustment" confirm="Apply this change to the assignment budget?">
       <div className="fields"><Input label="Signed adjustment (PHP)" name="delta" inputMode="decimal" required/>

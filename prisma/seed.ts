@@ -17,7 +17,7 @@ async function seed() {
     });
   }
   for (const name of ["Materials", "Labor", "Equipment", "Transport", "Services", "Other"]) {
-    await db.expenseCategory.upsert({ where: { name }, update: {}, create: { name } });
+    await db.expenseCategory.upsert({ where: { name }, update: {}, create: { name, isMaterial: name === "Materials" } });
   }
 }
 

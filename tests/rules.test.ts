@@ -41,3 +41,21 @@ test("receipt validation checks size, declared MIME and supported signatures", (
   assert.throws(() => receiptType(Buffer.from("<html>hello"), "application/pdf"), /valid JPG/);
   assert.throws(() => receiptType(Buffer.alloc(maxReceiptSize + 1), "application/pdf"), /5 MB/);
 });
+
+test("Manila billing dates roll over at local midnight", async () => {
+  const { manilaToday } = await import("../src/lib/financial-rules");
+  assert.equal(manilaToday(new Date("2026-12-04T15:59:59Z")).toISOString(), "2026-12-04T00:00:00.000Z");
+  assert.equal(manilaToday(new Date("2026-12-04T16:00:00Z")).toISOString(), "2026-12-05T00:00:00.000Z");
+});
+
+import { groupDigits, numericDraft } from "../src/lib/numeric-input";
+
+test("numeric drafts preserve precision and reject invalid characters and excess decimals", () => {
+  assert.equal(groupDigits("9999999999999999.90"), "9,999,999,999,999,999.90");
+  assert.equal(numericDraft("-1,234.50", 2, true), "-1234.50");
+  assert.equal(numericDraft("0.005", 3, false), "0.005");
+  for (const invalid of ["1e3", "12abc", "-10", "1.234", "1.2.3"]) {
+    assert.equal(numericDraft(invalid, 2, false), null);
+  }
+  assert.equal(numericDraft("1.2", 0, false), null);
+});

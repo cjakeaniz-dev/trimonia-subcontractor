@@ -11,7 +11,7 @@ import { RuleError } from "@/lib/rules";
 import { requireActor } from "@/lib/session";
 import { uploadReceipt } from "@/lib/storage";
 
-export type ActionState = { error?: string; saved?: boolean };
+export type ActionState = { error?: string; saved?: boolean; destination?: string };
 
 function message(error: unknown) {
   if (error instanceof RuleError) return error.message;
@@ -56,6 +56,7 @@ export async function submit(_previous: ActionState, form: FormData): Promise<Ac
     }
   } catch (error) { return { error: message(error) }; }
   if (form.get("editDialog") === "1") return { saved: true };
+  if (["client", "project-contract", "collection", "expense-payment", "workflow-settings", "notification-read"].includes(operation)) return { saved: true, destination };
   revalidatePath("/", "layout");
   if (operation === "user" && !data.id) redirect("/users?q=" + encodeURIComponent(String(data.email).trim()));
   redirect(destination);

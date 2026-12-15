@@ -26,4 +26,22 @@ Block public bucket access and grant the application GetObject, PutObject and De
 6. Configure uptime and application error alerts, database backups and object storage versioning or backups according to the required retention policy. Periodically remove expired `LoginThrottle` rows and investigate receipt cleanup errors. Restrict access to logs and audit history.
 7. Keep the previous application release available. Review migration compatibility before rolling back application code. Coordinate PostgreSQL and object recovery to preserve receipt references and financial history. Rehearse recovery in staging.
 
-Local verification uses PostgreSQL and RustFS. A production target, retention policy, and release credentials are pending. No staging or production deployment has been performed.
+## Vercel demo deployment
+
+For a Vercel environment backed by a dedicated demo database, set `CCBM_DEMO_SEED=1`, `CCBM_ALLOW_CLOUD_DEMO_SEED=1`, and the three [demo password variables](../README.md#sample-workspace). Use this build command:
+
+```sh
+npx prisma generate && npx prisma migrate deploy && npm run db:seed && npm run db:seed:demo && npm run build
+```
+
+The standard seed creates the expense categories before the demo seed references them. The Prisma CLI entry point, `npx prisma db seed`, runs the same standard seed through the hook in `package.json`.
+
+## Financial revision migration
+
+Rehearse migration `20261204000000_financial_revisions` against a copy of an existing database with assignment history. After migrating, verify that project ceilings, assignment balances, expense records, and role scopes match the pre-release snapshot. Create clients and set project contract values through the billing page. See [the financial rollout notes](financial-revisions.md#migration-and-deployment).
+
+## CCBM V2 release gate
+
+Rehearse the full migration sequence on a staging copy restored from a backup. Compare legacy project ceilings, adjustment snapshots, expenses, memberships, and receipt references before permitting V2 writes. Check that prior approved expenses have no invented payment records. Confirm that the new supplier status defaults to active. Set the warning percentage and manager limit in System settings if the organization needs values other than the defaults.
+
+In staging, smoke-test historical supplier balance reconciliation, an audited contract revision, and all three project finance export formats. Reconcile the source records with the dashboard and see that subcontractors cannot access the project finance export. Record the staging environment and results in the release record. Existing migrations only add V2 tables and fields. Keep the database forward at the migrated schema if reverting application code, and pause new V2 writes while validating the older app against that schema.
